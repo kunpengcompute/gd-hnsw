@@ -165,6 +165,8 @@ void RuntimeThreadGroup::Launch(std::string name, std::uint32_t worker_id,
                                 std::uint32_t cpu, RuntimeLoop loop) {
   threads_.emplace_back([this, name = std::move(name), worker_id, cpu,
                          loop = std::move(loop)](std::stop_token) mutable {
+    std::string thread_name = name + std::to_string(worker_id);
+    (void)pthread_setname_np(pthread_self(), thread_name.substr(0, 15).c_str());
     if (bind_mode_ == CpuBindMode::kAuto) {
       const auto binding = BindCurrentThread(cpu);
       if (!binding.ok()) {

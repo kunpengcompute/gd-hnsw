@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <new>
 
@@ -27,6 +28,8 @@ namespace hnsw_urma {
 namespace {
 
 constexpr std::uint32_t kQueueBitmapWordBits = 64;
+
+constexpr long IdleTime = 1000;
 
 std::uint64_t SteadyNowNanoseconds() noexcept {
   return static_cast<std::uint64_t>(
@@ -1539,6 +1542,8 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
     profile.busy_iterations.fetch_add(1, std::memory_order_relaxed);
     return true;
   }
+  const timespec ts{0, IdleTime};
+  (void)::nanosleep(&ts, nullptr);
   return false;
 }
 
