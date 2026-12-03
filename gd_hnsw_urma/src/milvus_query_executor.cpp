@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <ctime>
 #include <new>
 #include <thread>
 #include <variant>
@@ -28,6 +29,10 @@ void MilvusQueryExecutor::Completion::Finish(Status error, SearchResult value) {
   result = std::move(value);
   done = true;
   ready.notify_one();
+}
+
+namespace {
+constexpr long IdleTime = 1000;
 }
 
 Result<std::unique_ptr<MilvusQueryExecutor>> MilvusQueryExecutor::Create(
@@ -401,8 +406,11 @@ Status MilvusQueryExecutor::Search(std::stop_token stop, std::uint32_t worker) {
       drain_->PublishLane(context_.ready_producer_count + worker, snapshot);
     }
     auto input = queues_->PopSearchInput(worker, Clock::now());
-    if (!input)
+    if (!input) {
+      const timespec ts{0, IdleTime};
+      (void)::nanosleep(&ts, nullptr);
       continue;
+    }
     if (std::holds_alternative<RpcReclaimHandle>(*input)) {
       auto status =
           rpc_->HandleReclaim(worker, std::get<RpcReclaimHandle>(*input));
