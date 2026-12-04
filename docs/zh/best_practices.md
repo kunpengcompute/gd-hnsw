@@ -1,11 +1,11 @@
 # 最佳实践
 
-本文档提供gd_hnsw与Milvus集成的实践案例，旨在帮助用户实现在具体场景中调用gd_hnsw算法
+本文档提供gd_hnsw与Milvus集成的实践案例，旨在帮助用户实现在具体场景中调用gd_hnsw算法。
 
 ## 约束与限制
 
 - 本例沿用快速入门的GIST数据、8个工作QueryNode和8个全局图分片。
-- 数据库编译、中间件部署和完整配置请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)。路径、地址和CPU分配填写自己环境中的实际值。
+- 数据库编译、中间件部署和完整配置请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)。路径、地址和CPU分配填写自己环境中的实际值。
 - 先用快速入门的参数跑通，再一次修改一个参数，方便看出是哪项修改影响了结果。
 
 ## 集成Milvus
@@ -22,7 +22,7 @@
 
 - 快速入门的导入、构建索引、加载和检索四个模块已经完成，集合中有100万条GIST数据。
 - 8个工作QueryNode运行正常，URMA设备和链路可用。
-- 按“[检查算法实际生效](./quick_start.md#检查算法实际生效)”核对日志，确认本次查询确实使用gd_hnsw。
+- 按《快速入门》中“[检查算法实际生效](./quick_start.md#检查算法实际生效)”章节核对日志，确认本次查询确实使用gd_hnsw。
 - 记下当前的集合名和参数，后面用相同数据比较修改前后的结果。
 
 ### 操作步骤
@@ -53,9 +53,9 @@ export MILVUS_EFC=40
 export MILVUS_GLOBAL_SHARDS=8
 ```
 
-具体调用位置请参见“[模块二：构建8分片全局HNSW索引](./quick_start.md#模块二构建8分片全局hnsw索引)”。例如，想比较`efConstruction=40`与`80`，可以将`MILVUS_EFC`改为`80`，再重新构图。这里的80只是对比示例，是否适合当前数据要看实际结果。
+具体调用位置请参见《快速入门》的“[模块二：构建8分片全局HNSW索引](./quick_start.md#模块二构建8分片全局hnsw索引)”。例如，想比较`efConstruction=40`与`80`，可以将`MILVUS_EFC`改为`80`，再重新构图。这里的80只是对比示例，是否适合当前数据要看实际结果。
 
-只改环境变量不会改变已经建好的索引。需要换一组构图参数时，先按“[重启进程，再重新load](#重启进程再重新load)”释放旧集合并重启持有旧图的进程，再使用新的集合名，依次执行快速入门的“[创建集合并导入GIST](./quick_start.md#模块一创建集合并导入gist)”和“[构建8分片全局HNSW索引](./quick_start.md#模块二构建8分片全局hnsw索引)”。随后重新load和search。原集合保留，方便后面核对。
+只改环境变量不会改变已经建好的索引。需要换一组构图参数时，先按下文“[重启进程，再重新load](#重启进程再重新load)”释放旧集合并重启持有旧图的进程，再使用新的集合名，依次执行《快速入门》的“[创建集合并导入GIST](./quick_start.md#模块一创建集合并导入gist)”和“[构建8分片全局HNSW索引](./quick_start.md#模块二构建8分片全局hnsw索引)”。随后重新load和search。原集合保留，方便后面核对。
 
 如果只是调整启动参数或查询`ef`，继续使用原集合和原索引，不需要重新导入或构图。
 
@@ -73,11 +73,11 @@ export MILVUS_GLOBAL_SHARDS=8
 | RPC Progress线程 | 5 | 推进请求和响应收发 |
 | CPU/NUMA分配 | 沿用快速入门中的分配方式 | 按本机可用CPU和NUMA节点填写 |
 
-快速入门中，这些值由“[启动8个工作QueryNode](./quick_start.md#按顺序启动集群)”的命令设置。例如，调整Distance线程数时，修改启动命令中的`MILVUS_CONF_querynodeUbThreadsDistance=14`。
+《快速入门》中，这些值由“[启动8个工作QueryNode](./quick_start.md#按顺序启动集群)”的命令设置。例如，调整Distance线程数时，修改启动命令中的`MILVUS_CONF_querynodeUbThreadsDistance=14`。
 
 启动命令中的同名变量会覆盖YAML配置。如果只改`milvus.yaml`，启动命令仍写着旧值，最终使用的仍是旧值。也不要只在另一个终端里`export`后就认为运行中的进程已经更新。
 
-超时时间和`runtimeOptions`等YAML字段请参见“[核对数据库连接和算法配置](./quick_start.md#核对数据库连接和算法配置)”。具体配置及进程维护操作请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)。
+超时时间和`runtimeOptions`等YAML字段请参见《快速入门》中“[核对数据库连接和算法配置](./quick_start.md#核对数据库连接和算法配置)”。具体配置及进程维护操作请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)。
 
 每次先改一项，例如只改Distance线程数，其余参数保持原样。改好后执行下一步。
 
@@ -101,7 +101,7 @@ export MILVUS_GLOBAL_SHARDS=8
    PY
    ```
 
-2. 按[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)正常停止本次部署中需要重启的Milvus进程，确认旧进程已经退出，再使用修改后的配置启动。启动顺序请参见《快速入门》中的“[设置Milvus进程环境](./quick_start.md#设置milvus进程环境)”、“[规划QueryNode的CPU和NUMA](./quick_start.md#规划querynode的cpu和numa)”和“[按顺序启动集群](./quick_start.md#按顺序启动集群)”。本例8个工作QueryNode均按更新后的配置启动，中间件保持原部署。
+2. 按[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)正常停止本次部署中需要重启的Milvus进程，确认旧进程已经退出，再使用修改后的配置启动。启动顺序请参见《快速入门》中的“[设置Milvus进程环境](./quick_start.md#设置milvus进程环境)”、“[规划QueryNode的CPU和NUMA](./quick_start.md#规划querynode的cpu和numa)”和“[按顺序启动集群](./quick_start.md#按顺序启动集群)”。本例8个工作QueryNode均按更新后的配置启动，中间件保持原部署。
 
 3. 如果更改了构图参数，按“[设置构图参数](#设置构图参数)”使用新集合重新导入和构图，等待`INDEX_OK`。如果只改启动参数，保留原来的`MILVUS_COLLECTION`，跳过重新导入和构图。
 
@@ -225,7 +225,7 @@ export MILVUS_EF_LIST=128,200,400
 - **稳定性**：参数初步选定后，重复运行至少3轮，观察是否有报错、异常重启或明显波动。
 - **可追溯性**：保留集合名、构图参数、启动参数、`ef`、终端结果和对应日志，方便复查。
 
-有问题时，先回到《快速入门》的对应步骤检查，排查方法请参见《常见问题和故障案例》中的“[跑通路径验证失败排查](./FAQ.md#跑通路径验证失败排查)”。
+有问题时，请参见《常见问题和故障案例》中的“[跑通路径验证失败排查](./FAQ.md#跑通路径验证失败排查)”。
 
 ## 缩略语
 

@@ -66,7 +66,7 @@ gd_hnsw采用对等部署：**一个进程负责一个数据分片**。
 | READ Progress | 推进远端邻接表与向量的URMA READ，并参与查询阶段的就绪通知 |
 | RPC Progress | 发送本进程的距离请求、接收返回结果，并把本进程Distance的计算结果发回请求方 |
 
-线程数量默认按可用CPU（Central Processing Unit，中央处理器）数自动解析（auto），也可显式配置；线程支持CPU绑定、拓扑布局与进度模式配置。查询等待远端操作时，Search线程可以继续处理其他就绪查询。调优方法请参见《[最佳实践](./best_practices.md)》。
+线程数量默认按可用CPU数自动解析（auto），也可显式配置；线程支持CPU绑定、拓扑布局与进度模式配置。查询等待远端操作时，Search线程可以继续处理其他就绪查询。调优方法请参见《[最佳实践](./best_practices.md)》。
 
 ## 算法原理
 
@@ -123,7 +123,6 @@ HNSW是一种基于多层图的近似最近邻搜索算法。
 | 缩略语 | 英文全称 | 中文全称 |
 |--------|----------|----------|
 | ABI | Application Binary Interface | 应用二进制接口 |
-| CPU | Central Processing Unit | 中央处理器 |
 | HNSW | Hierarchical Navigable Small World | 分层可导航小世界 |
 | IP | Inner Product | 内积 |
 | L2 | L2 Norm | 欧氏距离 |

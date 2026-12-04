@@ -1,6 +1,6 @@
 # 常见问题和故障案例（FAQ）
 
-本文提供gd_hnsw常见问题和故障案例，涵盖安装编译、部署环境、原理与使用等类别内容。（条目持续补充）
+本文档提供gd_hnsw常见问题和故障案例，涵盖安装编译、部署环境、原理与使用等类别内容。
 
 ## 安装编译相关
 
@@ -62,40 +62,40 @@
 请逐项确认：
 
 1. 算法库构建时`ENABLE_URMA=ON`；
-2. 各节点URMA设备可用，通过`urma_admin show`枚举设备，并按《[快速入门](./quick_start.md#检查urma设备和链路)》核对设备属性、EID及节点间收发测试；
+2. 各节点URMA设备可用，通过`urma_admin show`枚举设备，并按《快速入门》“[检查urma设备和链路](./quick_start.md#检查urma设备和链路)”章节核对设备属性、EID及节点间收发测试；
 3. 传输模式与设备能力匹配（当前驱动要求`rm`可靠消息模式）；
 4. 对端资源已在资源目录中发布并完成导入。
 
-### 跨节点 ping 通但 TCP/HTTP 不通，如何排查？
+### 跨节点ping通但TCP/HTTP不通，如何排查？
 
 **问题**
 
-集群节点间 ping 测试正常，但跨节点业务通信（TCP/HTTP）失败。
+集群节点间ping测试正常，但跨节点业务通信（TCP/HTTP）失败。
 
 **回答**
 
-ping 只验证 ICMP 可达，不代表业务连通性，请以 TCP（Transmission Control Protocol，传输控制协议）/HTTP（HyperText Transfer Protocol，超文本传输协议）实测为准，并按以下顺序排查：
+ping只验证ICMP可达，不代表业务连通性，请以TCP（Transmission Control Protocol，传输控制协议）/HTTP（HyperText Transfer Protocol，超文本传输协议）实测为准，并按以下顺序排查：
 
 1. 确认两节点是否二层直连：`ip route get <对端IP>`，路由应走本机网卡直达，不经过额外网关；
 2. 确认邻居表能解析对端地址：`ip neigh show <对端IP>`；
-3. 用 `nc`、`wget` 等工具实测跨节点 TCP/HTTP 连通性；
+3. 用`nc`、`wget`等工具实测跨节点TCP/HTTP连通性；
 4. 若链路经过隧道封装，检查中间网络设备对隧道报文与大包的限制，必要时改用主机路由直连方式组网。
 
-URMA 跨节点数据面对网络质量敏感，组网验收建议全部以实测通过为准。
+URMA跨节点数据面对网络质量敏感，组网验收建议全部以实测通过为准。
 
-### URMA 环境不满足要求时会有什么表现？
+### URMA环境不满足要求时会有什么表现？
 
 **问题**
 
-部署环境缺少 URMA 设备或配置不当时，算法库会出现什么现象？
+部署环境缺少URMA设备或配置不当时，算法库会出现什么现象？
 
 **回答**
 
 按场景有三种典型表现：
 
-1. 算法库以`ENABLE_URMA=OFF`编译：调用启用或检索接口返回`kInvalidArgument`（"built without URMA support"），须以`ENABLE_URMA=ON`重新编译；
-2. URMA 设备不可枚举或传输模式与设备能力不匹配：启用分布式检索失败，当前驱动要求`rm`可靠消息模式；
-3. 未注入 URMA 上下文（未调用`UbSetUrmaContext`）：启用分布式检索返回`kInvalidArgument`。
+- 算法库以`ENABLE_URMA=OFF`编译：调用启用或检索接口返回`kInvalidArgument`（"built without URMA support"），须以`ENABLE_URMA=ON`重新编译；
+- URMA 设备不可枚举或传输模式与设备能力不匹配：启用分布式检索失败，当前驱动要求`rm`可靠消息模式；
+- 未注入 URMA 上下文（未调用`UbSetUrmaContext`）：启用分布式检索返回`kInvalidArgument`。
 
 排查建议：按《[快速入门](./quick_start.md#检查urma设备和链路)》确认设备、EID及RM能力，确认库以`ENABLE_URMA=ON`编译，并检查接入流程已注入上下文。
 
@@ -177,29 +177,27 @@ tail -n 50 "$LOG_DIR"/querynode_*.log
 
 **问题**
 
-gd_hnsw 的全局索引与传统分片式索引有何不同？
+gd_hnsw的全局索引与传统分片式索引有何不同？
 
 **回答**
 
-传统分片式检索将数据划分为多个分片，各分片独立建图、独立检索，再由协调节点汇聚重排序；gd_hnsw 先在全部数据上构建一张完整图，再按分片存储并保留跨分片图边，一次查询沿同一张全局图搜索，直接产出全局 top-K。以距离计算次数衡量，设数据 N 个向量均匀分布在 P 个分片上，分片方案的总计算量按 `P·log(N/P)` 增长，全局图方案为 `log N`。详细对比见《[特性介绍](./feature_introduction.md)》"全局图索引与分片基线对比"。
+传统分片式检索将数据划分为多个分片，各分片独立建图、独立检索，再由协调节点汇聚重排序；gd_hnsw 先在全部数据上构建一张完整图，再按分片存储并保留跨分片图边，一次查询沿同一张全局图搜索，直接产出全局top-K。以距离计算次数衡量，设数据N个向量均匀分布在P个分片上，分片方案的总计算量按`P·log(N/P)`增长，全局图方案为`log N`。详细对比见《[特性介绍](./feature_introduction.md)》"全局图索引与分片基线对比"。
 
-### 查询进程空载时为什么仍占用 CPU？
+### 查询进程空载时为什么仍占用CPU？
 
 **问题**
 
-查询进程在没有查询任务运行时，为什么仍占用 CPU（Central Processing Unit，中央处理器）？
+查询进程在没有查询任务运行时，为什么仍占用CPU？
 
 **回答**
 
-这是为降低查询时延的设计取舍：Search 线程与 READ/RPC（Remote Procedure Call，远程过程调用） 进度线程默认采用忙轮询（busy 模式），取不到任务时持续轮询而非休眠等待，空载时仍会占用 CPU。其中 READ/RPC 进度线程可配置`progress_mode=adaptive`，空载时转为休眠等待以缓解占用；Search 线程的空转行为无法通过配置关闭。
+这是为降低查询时延的设计取舍：Search线程与 READ/RPC（Remote Procedure Call，远程过程调用） 进度线程默认采用忙轮询（busy模式），取不到任务时持续轮询而非休眠等待，空载时仍会占用CPU。其中READ/RPC进度线程可配置`progress_mode=adaptive`，空载时转为休眠等待以缓解占用；Search线程的空转行为无法通过配置关闭。
 
 ## 缩略语
 
 | 缩略语 | 英文全称 | 中文全称 |
 | --- | --- | --- |
 | CMake | Cross-platform Make | 跨平台构建工具 |
-| CPU | Central Processing Unit | 中央处理器 |
-| FAQ | Frequently Asked Questions | 常见问题 |
 | GCC | GNU Compiler Collection | GNU编译器套件 |
 | HTTP | HyperText Transfer Protocol | 超文本传输协议 |
 | RPC | Remote Procedure Call | 远程过程调用 |

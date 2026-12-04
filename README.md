@@ -25,7 +25,7 @@
 
 ### 仓库工程目录
 
-以下为`dev_for_26930`分支的工程结构参考，包含配套中文文档。《[快速入门](./docs/zh/quick_start.md)》使用`master`分支的`gd_hnsw_urma/`算法源码，目录说明见下文“[独立算法库交付目录](#独立算法库交付目录)”。获取源码和编译时，应按所选分支及实际Commit核对目录，不要混用不同分支的构建入口。
+《[快速入门](./docs/zh/quick_start.md)》使用`master`分支的`gd_hnsw_urma/`算法源码，目录说明见下文“[独立算法库交付目录](#独立算法库交付目录)”。获取源码和编译时，应按所选分支及实际Commit核对目录，不要混用不同分支的构建入口。
 
 ```text
 gd-hnsw/
@@ -274,13 +274,13 @@ gd_hnsw_urma/
 
 | 学习文档名称 | 学习文档简介 |
 | --- | --- |
-| [特性介绍](./docs/zh/feature_introduction.md) | 提供gd_hnsw架构介绍、核心算法原理及特性说明。 |
-| [版本说明书](./docs/zh/release_notes.md) | 提供gd_hnsw每个发布版本的基础信息、配套环境与特性更新信息。 |
-| [快速入门](./docs/zh/quick_start.md) | 提供gd_hnsw快速入门指导，含环境准备、索引构建与Milvus接入示例。 |
-| [安装指南](./docs/zh/installation_guide.md) | 提供gd_hnsw依赖安装与编译方法指导。 |
-| [API参考](./docs/zh/api_reference.md) | 提供gd_hnsw对外C ABI接口定义、参数说明与返回值。 |
-| [最佳实践](./docs/zh/best_practices.md) | 提供使用gd_hnsw的部署Checklist与调优建议。 |
-| [常见问题（FAQ）](./docs/zh/FAQ.md) | 汇总使用gd_hnsw过程中的常见问题与解答。 |
+| 《[特性介绍](./docs/zh/feature_introduction.md)》 | 提供gd_hnsw架构介绍、核心算法原理及特性说明。 |
+| 《[版本说明书](./docs/zh/release_notes.md)》 | 提供gd_hnsw每个发布版本的基础信息、配套环境与特性更新信息。 |
+| 《[快速入门](./docs/zh/quick_start.md)》 | 提供gd_hnsw快速入门指导，含环境准备、索引构建与Milvus接入示例。 |
+| 《[安装指南](./docs/zh/installation_guide.md)》 | 提供gd_hnsw依赖安装与编译方法指导。 |
+| 《[API参考](./docs/zh/api_reference.md)》 | 提供gd_hnsw对外C ABI接口定义、参数说明与返回值。 |
+| 《[最佳实践](./docs/zh/best_practices.md)》 | 提供使用gd_hnsw的部署Checklist与调优建议。 |
+| 《[常见问题和故障案例（FAQ）](./docs/zh/FAQ.md)》 | 汇总使用gd_hnsw过程中的常见问题与解答。 |
 
 ## 缩略语
 
@@ -292,7 +292,6 @@ gd_hnsw_urma/
 | HNSW | Hierarchical Navigable Small World | 分层可导航小世界 |
 | IP | Inner Product | 内积 |
 | L2 | L2 Norm | 欧氏距离 |
-| PR | Pull Request | 拉取请求 |
 | PSL | Mulan Permissive Software License | 木兰宽松许可证 |
 | RPC | Remote Procedure Call | 远程过程调用 |
 | URMA | Unified Remote Memory Access | 统一远端内存访问 |
@@ -317,4 +316,4 @@ gd_hnsw在以下方面受益于开源社区。
 
 - [Faiss](https://github.com/facebookresearch/faiss) —— 提供HNSW索引构建能力。
 
-感谢来自社区的每一个PR（Pull Request，拉取请求），欢迎贡献gd_hnsw！
+感谢来自社区的每一个PR，欢迎贡献gd_hnsw！

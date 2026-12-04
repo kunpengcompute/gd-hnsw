@@ -1,6 +1,6 @@
 # 快速入门
 
-本文介绍gd_hnsw与Milvus集成的功能验证流程，以及通过C ABI集成算法库的接入流程。
+本文档介绍gd_hnsw与Milvus集成的功能验证流程，以及通过C ABI集成算法库的接入流程。
 
 ## 集成Milvus
 
@@ -27,23 +27,26 @@ gd_hnsw是算法侧的全局分布式HNSW检索库，通过URMA提供跨分片�
 | MinIO镜像 | `minio/minio:RELEASE.2024-05-28T17-19-04Z` |
 | Pulsar镜像 | `apachepulsar/pulsar:2.8.2` |
 | 验证客户端 | Python 3.9及以上、PyMilvus 3.0.1、h5py和NumPy |
-| 其他工具 | Bash、Git、make、numactl和curl；完整数据库编译依赖请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master) |
+| 其他工具 | Bash、Git、make、numactl和curl；完整数据库编译依赖请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E) |
 
 本示例在上述鲲鹏950、openEuler 24.03 LTS SP3环境中运行，仅作为功能验证参考。实际操作不绑定特定服务器名称或业务IP；使用满足配套要求的服务器，并根据本机CPU/NUMA拓扑、部署目录和服务地址填写后续参数。表中的CPU分配是本示例的配置，不作为所有部署场景的固定最低要求。中间件镜像取自本示例配套的Compose配置。
 
 URMA设备及软件配套要求请参见《安装指南》中的“[环境要求](./installation_guide.md#环境要求)”和“[安装UB相关组件与驱动](./installation_guide.md#安装ub相关组件与驱动)”。
 
-### 功能验证流程
+### 功能验证
 
 gd_hnsw与Milvus集成后的功能验证流程如下。
 
-1. [准备源码和运行环境](#准备源码和运行环境)。
-2. [准备数据库侧中间件](#准备数据库侧中间件)。
-3. [设置Milvus进程环境](#设置milvus进程环境)。
-4. [按顺序启动集群](#按顺序启动集群)。
-5. [准备GIST数据及客户端](#准备gist数据及客户端)。
-6. [检查算法实际生效](#检查算法实际生效)。
-7. [常见问题](#常见问题)。
+1. [准备源码和运行环境](#准备源码和运行环境)
+2. [准备数据库侧中间件](#准备数据库侧中间件)
+3. [设置Milvus进程环境](#设置milvus进程环境)
+4. [按顺序启动集群](#按顺序启动集群)
+5. [准备GIST数据及客户端](#准备gist数据及客户端)
+6. [模块一：创建集合并导入GIST](#模块一创建集合并导入gist)
+7. [模块二：构建8分片全局HNSW索引](#模块二构建8分片全局hnsw索引)
+8. [模块三：加载集合](#模块三加载集合)
+9. [检索并计算样本召回率](#模块四检索并计算样本召回率)
+10. [检查算法实际生效](#检查算法实际生效)
 
 #### 准备源码和运行环境
 
@@ -54,12 +57,12 @@ gd_hnsw与Milvus集成后的功能验证流程如下。
 | 材料 | 获取方式 |
 | ---- | -------- |
 | Milvus官方源码 | [Milvus v3.0.0](https://github.com/milvus-io/milvus/releases/tag/v3.0.0) |
-| Milvus URMA补丁 | [0001-milvus-add-urma-global-hnsw-search.patch](https://gitcode.com/boostkit/milvus/blob/master/0001-milvus-add-urma-global-hnsw-search.patch) |
+| Milvus URMA补丁 | [0001-milvus-add-urma-global-hnsw-search.patch](https://gitcode.com/boostkit/milvus/blob/master/src/milvus-3.0.0/feature-patches/0001-milvus-add-urma-global-hnsw-search.patch) |
 | gd_hnsw算法源码 | [gd-hnsw仓库](https://gitcode.com/boostkit/gd-hnsw)，`master`分支的`gd_hnsw_urma/`目录 |
-| Milvus编译环境及完整依赖 | 请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)中的编译环境与依赖说明 |
-| 数据库运行环境 | 与补丁配套的完整`configs/milvus.yaml`、Docker Compose部署配置及其环境变量、覆盖文件；请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master) |
+| Milvus编译环境及完整依赖 | 请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)中的编译环境与依赖说明 |
+| 数据库运行环境 | 与补丁配套的完整`configs/milvus.yaml`、Docker Compose部署配置及其环境变量、覆盖文件；请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E) |
 
-本文将数据库团队提供、与所用补丁版本匹配的说明统称为“[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)”。请从该仓库获取编译环境与依赖说明、数据库及中间件部署配置。使用前需核对完整`milvus.yaml`、Compose配置、环境变量、覆盖文件、数据卷与运行用户权限，以及实际服务入口和端口映射，不能仅凭Compose基础文件推定已具备完整部署配置。
+本文将数据库团队提供、与所用补丁版本匹配的说明统称为“[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)”。请从该仓库获取编译环境与依赖说明、数据库及中间件部署配置。使用前需核对完整`milvus.yaml`、Compose配置、环境变量、覆盖文件、数据卷与运行用户权限，以及实际服务入口和端口映射，不能仅凭Compose基础文件推定已具备完整部署配置。
 
 在已具备配套编译环境的终端设置工作目录并获取源码。
 
@@ -133,7 +136,7 @@ LD_LIBRARY_PATH="$MILVUS_HOME/internal/core/output/lib:${LD_LIBRARY_PATH:-}" \
   ldd "$MILVUS_HOME/internal/core/output/lib/libmilvus_core.so"
 ```
 
-**通过标准**：构建成功，程序及动态库存在，动态链接依赖没有`not found`。Milvus编译环境、头文件或其他数据库编译依赖缺失时，请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)中的编译环境与依赖说明；URMA组件及算法独立编译依赖请分别参见《安装指南》中的“[安装UB相关组件与驱动](./installation_guide.md#安装ub相关组件与驱动)”和“[编译gd_hnsw](./installation_guide.md#编译gd_hnsw)”。
+**通过标准**：构建成功，程序及动态库存在，动态链接依赖没有`not found`。Milvus编译环境、头文件或其他数据库编译依赖缺失时，请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)中的编译环境与依赖说明；URMA组件及算法独立编译依赖请分别参见《安装指南》中的“[安装UB相关组件与驱动](./installation_guide.md#安装ub相关组件与驱动)”和“[编译gd_hnsw](./installation_guide.md#编译gd_hnsw)”。
 
 ##### 检查URMA设备和链路
 
@@ -185,7 +188,7 @@ LD_LIBRARY_PATH="$MILVUS_HOME/internal/core/output/lib:${LD_LIBRARY_PATH:-}" \
 
 ##### 核对数据库连接和算法配置
 
-将数据库侧配套的完整配置放在`$MILVUS_HOME/configs/milvus.yaml`。数据库服务地址、凭据、数据卷及其他数据库参数请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)中的部署配置说明。本文仅列与后续操作直接相关的连接信息和算法字段。
+将数据库侧配套的完整配置放在`$MILVUS_HOME/configs/milvus.yaml`。数据库服务地址、凭据、数据卷及其他数据库参数请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)中的部署配置说明。本文仅列与后续操作直接相关的连接信息和算法字段。
 
 已跑通配置使用的访问端口如下，地址替换为本环境实际可访问的中间件地址。
 
@@ -198,7 +201,7 @@ LD_LIBRARY_PATH="$MILVUS_HOME/internal/core/output/lib:${LD_LIBRARY_PATH:-}" \
 | `pulsar.address`、`pulsar.port` | 6659 |
 | `proxy.port` | 16745，后续`MILVUS_URI`与此一致 |
 
-这些是Milvus访问服务的端口，不一定等于容器内部端口。需逐项核对完整Compose配置中的宿主机端口映射或现有服务的实际入口，使其与`milvus.yaml`一致；端口映射及服务入口的配置请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)。凭据、鉴权及数据库存储配置保留配套文件的实际值。
+这些是Milvus访问服务的端口，不一定等于容器内部端口。需逐项核对完整Compose配置中的宿主机端口映射或现有服务的实际入口，使其与`milvus.yaml`一致；端口映射及服务入口的配置请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)。凭据、鉴权及数据库存储配置保留配套文件的实际值。
 
 算法配置至少核对以下字段：下列是完整`milvus.yaml`中的局部内容，合并到对应位置，不要替换整个配置文件。
 
@@ -225,7 +228,7 @@ queryNode:
 
 #### 准备数据库侧中间件
 
-请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)中的部署配置说明，准备完整Compose部署配置、环境变量及需要的覆盖文件，并完成数据卷和运行用户权限配置。以下以这些文件放在Milvus工程根目录为例，实际目录不同则修改`COMPOSE_DIR`。
+请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)中的部署配置说明，准备完整Compose部署配置、环境变量及需要的覆盖文件，并完成数据卷和运行用户权限配置。以下以这些文件放在Milvus工程根目录为例，实际目录不同则修改`COMPOSE_DIR`。
 
 ```bash
 export COMPOSE_DIR="$MILVUS_HOME"
@@ -238,7 +241,7 @@ docker compose logs --tail=80 etcd minio pulsar
 
 **通过标准**：3项中间件运行正常，实际服务入口与前表及`milvus.yaml`一致。若运行环境已提供就绪中间件，核对连接即可继续。
 
-本示例配套的Compose基础文件还包含编译容器定义，且未直接列出etcd、MinIO和Pulsar的宿主机端口映射。启动前需取得完整部署配置，并确认端口映射、环境变量、覆盖文件、数据卷和运行用户权限均已配置，具体请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)。本文继续使用已经准备好的数据库环境，不展开数据库组件内部配置。
+本示例配套的Compose基础文件还包含编译容器定义，且未直接列出etcd、MinIO和Pulsar的宿主机端口映射。启动前需取得完整部署配置，并确认端口映射、环境变量、覆盖文件、数据卷和运行用户权限均已配置，具体请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)。本文继续使用已经准备好的数据库环境，不展开数据库组件内部配置。
 
 #### 设置Milvus进程环境
 
@@ -433,7 +436,7 @@ export MILVUS_TIMEOUT=86400
 printf '本次集合: %s\n' "$MILVUS_COLLECTION"
 ```
 
-`MILVUS_URI`使用当前Proxy实际地址和端口。此连接示例沿用未启用鉴权的隔离功能测试环境。与本补丁配套的鉴权配置请参见[数据库侧配套说明](https://gitcode.com/boostkit/milvus/tree/master)，启用鉴权及配置连接凭据的方法请参见Milvus官方文档“[Authenticate User Access](https://milvus.io/docs/authenticate.md#Connect-to-Milvus-with-authentication)”。启用后，下面各模块的`connections.connect`均需按实际凭据配置，连接示例请参见官方“[connect()](https://milvus.io/api-reference/pymilvus/v3.0.x/ORM/Connections/connect.md)”的`token`、`user`和`password`参数说明。
+`MILVUS_URI`使用当前Proxy实际地址和端口。此连接示例沿用未启用鉴权的隔离功能测试环境。与本补丁配套的鉴权配置请参见[Milvus侧配套说明](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E)，启用鉴权及配置连接凭据的方法请参见Milvus官方文档“[Authenticate User Access](https://milvus.io/docs/authenticate.md#Connect-to-Milvus-with-authentication)”。启用后，下面各模块的`connections.connect`均需按实际凭据配置，连接示例请参见官方“[connect()](https://milvus.io/api-reference/pymilvus/v3.0.x/ORM/Connections/connect.md)”的`token`、`user`和`password`参数说明。
 
 接下来的4个模块在同一已激活虚拟环境的终端中顺序执行，始终使用同一个`MILVUS_COLLECTION`。更换终端时重新设置相同值，不要在步骤之间重新生成集合名。每个模块单独连接Milvus，便于定位失败阶段。
 
@@ -650,9 +653,15 @@ done
 
 ## 集成C ABI
 
+### 特性简介
+
 C ABI指遵循C语言调用约定的应用二进制接口，其中ABI是Application Binary Interface（应用二进制接口）的缩略语。gd_hnsw通过公共头文件`ub_c_api.h`提供C兼容接口，供Milvus等宿主调用算法库，完成运行时配置、分片装载、资源交换和检索。
 
+### 调用接口
+
 本例由Milvus接入层完成算法库调用，部署和测试过程中无需手工调用C接口。自行开发宿主时，按以下生命周期接入。各接口的参数和前置条件请参见《API参考》中的“[配置接口](./api_reference.md#配置接口)”、“[装载接口](./api_reference.md#装载接口)”、“[资源发布与导入接口](./api_reference.md#资源发布与导入接口)”、“[启用与检索接口](./api_reference.md#启用与检索接口)”和“[释放接口](./api_reference.md#释放接口)”；调用约定和错误处理请参见“[概述](./api_reference.md#概述)”、“[状态码](./api_reference.md#状态码)”及“[UbLastError](./api_reference.md#ublasterror)”。
+
+### 功能验证
 
 1. 通过`UbSetUrmaContext`注入宿主持有的URMA上下文。
 2. 通过`UbConfigure`配置运行时，调用`UbEstimateRuntimeMemory`检查配置并估算内存。
