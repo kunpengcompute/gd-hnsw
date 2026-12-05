@@ -278,6 +278,7 @@ Result<RpcDistanceOracle::Operation *> RpcDistanceOracle::PrepareOperation(
   operation.consumed = false;
   operation.reclaim_received = false;
   operation.reclaim_required = false;
+  operation.reclaim_published = false;
   operation.exception_observed = false;
   operation.audit_position = UINT32_MAX;
   operation.query_lease = lease;
@@ -610,6 +611,12 @@ Status RpcDistanceOracle::OnRpcTaskTerminal(std::uint32_t owner,
     if (!operation.reclaim_required)
       return Status(StatusCode::kProtocolError,
                     "duplicate RPC terminal callback");
+    // A timed-out operation whose response was in flight may still arrive
+    // after the audit already published the reclaim. Drop the late republish
+    // so the owning Search worker observes the reclaim exactly once.
+    if (operation.reclaim_published)
+      return Status::Ok();
+    operation.reclaim_published = true;
     const RpcReclaimHandle reclaim{operation.search_worker, task.operation_slot,
                                    task.ticket};
     return events_->PublishRpcReclaim(ready_lane_base_ + owner, reclaim);
@@ -662,6 +669,19 @@ Result<std::uint32_t> RpcDistanceOracle::AuditOwnerControl(
     auto terminal = CompleteOperation(operation, status, !removed.value());
     if (!terminal.ok())
       return terminal;
+    // When the response was already in flight the cancel could not retract it,
+    // so reclaim_required is set and the slot stays held until a (possibly
+    // never arriving) late response triggers the reclaim. Publish it now so an
+    // unresponsive peer cannot leak the query wire lease and block drain.
+    if (operation.reclaim_required && !operation.reclaim_published) {
+      operation.reclaim_published = true;
+      const RpcReclaimHandle reclaim{operation.search_worker, event.slot,
+                                     event.ticket};
+      auto published = events_->PublishRpcReclaim(ready_lane_base_ + owner_index,
+                                                  reclaim);
+      if (!published.ok())
+        return published;
+    }
     ++completed;
   }
   return completed;

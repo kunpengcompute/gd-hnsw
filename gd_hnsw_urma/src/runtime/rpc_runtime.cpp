@@ -1379,6 +1379,19 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
           1, std::memory_order_relaxed);
       continue;
     }
+    if (state == ResultSlotState::kReady) {
+      // A duplicate notify for a sequence already processed and awaiting send
+      // is benign (the peer may re-arm before the result is collected). Drop it
+      // idempotently instead of treating it as a fatal protocol error, and
+      // consume the notify so the slot is not rescanned in a tight loop.
+      if (control.request_sequence == observed.value()) {
+        std::atomic_thread_fence(std::memory_order_release);
+        *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
+        continue;
+      }
+      return Status(StatusCode::kProtocolError,
+                    "request arrived for a ready result slot with a new sequence");
+    }
     if (state != ResultSlotState::kFree) {
       return Status(StatusCode::kProtocolError,
                     "request arrived while its result slot is active");
@@ -1389,6 +1402,22 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
       return Status(StatusCode::kProtocolError,
                     "request result slot claim raced unexpectedly");
     }
+    // The slot is now kComputing and the request notify has been consumed.
+    // Every error path below used to return directly, leaving the slot stuck in
+    // kComputing so it could never be reclaimed and the peer could never reuse
+    // it. Reclaim it on any early return unless the success path advanced it to
+    // kReady. A malformed/version-mismatched/concurrent request must not fence
+    // this slot permanently nor, via the caller's thread-group RecordFailure,
+    // stop the whole data plane.
+    struct ResultSlotReclaim {
+      ResultSlotControl *ctrl;
+      ~ResultSlotReclaim() noexcept {
+        ResultSlotState expected = ResultSlotState::kComputing;
+        (void)ctrl->state.compare_exchange_strong(
+            expected, ResultSlotState::kFree, std::memory_order_acq_rel,
+            std::memory_order_relaxed);
+      }
+    } reclaim{&control};
     cursor = (index + 1U) % slots.size();
     std::atomic_thread_fence(std::memory_order_release);
     *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
