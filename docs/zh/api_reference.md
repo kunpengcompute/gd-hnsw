@@ -1,6 +1,6 @@
 # API参考
 
-本文介绍gd_hnsw的对外接口定义、接口说明与调用约定。
+本文档介绍gd_hnsw的对外接口定义、接口说明与调用约定。
 
 ## 概述
 
@@ -19,7 +19,7 @@
 ## 状态码
 
 | 状态码 | 说明 |
-|--------|------|
+| -------- | ------ |
 | kOk（0） | 成功 |
 | kInvalidArgument | 参数不合法 |
 | kInvalidFormat | 索引格式不合法 |
@@ -74,7 +74,7 @@ int UbConfigure(const UbConfig* cfg);
 **UbConfig字段说明**
 
 | 字段 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | search_workers | uint32_t | Search线程数；0=自动 |
 | distance_workers | uint32_t | Distance线程数；0=自动 |
 | read_progress_workers | uint32_t | READ Progress线程数；0=自动 |
@@ -96,7 +96,7 @@ int UbConfigure(const UbConfig* cfg);
 | urma_eid_index | uint32_t | URMA设备上的EID（Endpoint Identifier，端点标识符）索引，可为0 |
 
 >![表示说明的图片](./public_sys-resources/icon-note.gif) **说明：**
->不要直接用全零配置启动。须填写设备名、CPU列表及长度、`max_active_queries`。`UbConfigure`只暂存配置，装载接口不负责解析运行时配置。建议在装载前调用`UbEstimateRuntimeMemory`提前校验：`max_active_queries=0`会在该步返回`kOutOfRange`。若未调用内存估算接口，该错误会在创建邮箱（`UbEnsureRpcMailbox`）时返回；启用接口也会再次解析配置。CPU列表为空会导致内存估算或创建邮箱失败。
+>不要直接用全零配置启动。须填写设备名、CPU列表及长度、`max_active_queries`。`UbConfigure`只暂存配置，装载接口不负责解析运行时配置。建议在装载前调用`UbEstimateRuntimeMemory`。提前校验：`max_active_queries=0`会在该步返回`kOutOfRange`。若未调用内存估算接口，该错误会在创建邮箱（`UbEnsureRpcMailbox`）时返回；启用接口也会再次解析配置。CPU列表为空会导致内存估算或创建邮箱失败。
 
 `runtime_options`使用空格分隔，示例如下。
 
@@ -107,7 +107,7 @@ int UbConfigure(const UbConfig* cfg);
 下表列出常用选项；不支持的选项会在配置解析时被拒绝。
 
 | 选项 | 默认值 | 说明 |
-|------|--------|------|
+| ------ | -------- | ------ |
 | --use-dot-norm | 关闭 | 启用L2（L2 Norm，欧氏距离）的平方距离优化，仅对L2生效 |
 | --layer0-sort | all | 第0层排序范围：`all`、`local-only`或`upper-only` |
 | --request-ring-depth | 8 | RPC请求环深度，须为正的2的幂 |
@@ -129,7 +129,7 @@ int UbEstimateRuntimeMemory(const char* root, uint32_t shard, uint64_t* bytes);
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | root | const char* | 索引三元组目录 |
 | shard | uint32_t | 本地分片号 |
 | bytes | uint64_t* | 非空的输出指针，返回估算字节数 |
@@ -154,7 +154,7 @@ int UbSeedFromDir(const char* triple_dir,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | triple_dir | const char* | 包含`global.meta`、`upper_graph.index`和分片文件的目录 |
 | shard_ids | const uint32_t* | 要装载的分片号数组，各分片号须大于或等于0且小于num_shards |
 | count | uint32_t | 数组长度；`shard_ids==NULL`或`count==0`时装载全部分片 |
@@ -177,7 +177,7 @@ int UbLoadShardFromDir(const char* triple_dir, uint32_t shard_id,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | triple_dir | const char* | 包含索引三元组的非空目录路径 |
 | shard_id | uint32_t | 本地分片号，须为索引中已声明的有效分片 |
 | out_meta | UbIndexMeta* | 可为NULL；非空时返回装载元信息 |
@@ -185,7 +185,7 @@ int UbLoadShardFromDir(const char* triple_dir, uint32_t shard_id,
 **UbIndexMeta输出字段**
 
 | 字段 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | dim | uint32_t | 向量维度 |
 | ntotal | uint64_t | 全局向量总数 |
 | shard_count | uint32_t | 全局分片数 |
@@ -209,7 +209,7 @@ int UbReadIndexMeta(const char* triple_dir,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | triple_dir | const char* | 包含索引三元组的非空目录路径 |
 | shard_id | uint32_t | 选择要统计的分片；超出范围时`local_count`返回0 |
 | out_meta | UbIndexMeta* | 非空输出指针；字段请参见[UbLoadShardFromDir](#ubloadshardfromdir)中的输出字段表 |
@@ -253,7 +253,7 @@ int UbGetShardStatus(UbShardStatus* out);
 **UbShardStatus输出字段**
 
 | 输出结构体 | 字段 | 类型 | 说明 |
-|------------|------|------|------|
+| ------------ | ------ | ------ | ------ |
 | UbShardStatus | local_shard_id | uint32_t | 唯一本地分片号；未确定唯一分片时为`UB_NO_LOCAL_SHARD` |
 | UbShardStatus | loaded_count | uint32_t | 已装载分片数 |
 | UbShardStatus | expected_count | uint32_t | 全局分片数 |
@@ -295,7 +295,7 @@ int UbReuseGlobalGraphShard(const char* graph_id, uint64_t epoch,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | graph_id | const char* | 非空的图身份字符串 |
 | epoch | uint64_t | 待匹配的图版本，应与已绑定版本一致 |
 | shard | uint32_t | 待复用的分片号 |
@@ -305,7 +305,7 @@ int UbReuseGlobalGraphShard(const char* graph_id, uint64_t epoch,
 **UbSeededShardInfo输出字段**
 
 | 输出结构体 | 字段 | 类型 | 说明 |
-|------------|------|------|------|
+| ------------ | ------ | ------ | ------ |
 | UbSeededShardInfo | dim | uint32_t | 已装载分片的向量维度 |
 | UbSeededShardInfo | count | uint64_t | 已装载分片的向量数 |
 | UbSeededShardInfo | reserved | uint32_t | 保留字段，命中时返回0 |
@@ -333,7 +333,7 @@ int UbEnsureRpcMailbox(UbRpcMailboxRegions* out);
 **UbRpcMailboxRegions输出字段**
 
 | 字段 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | requests_address / requests_bytes | void* / uint64_t | 请求内存地址/字节数，对应角色2 |
 | responses_address / responses_bytes | void* / uint64_t | 响应内存地址/字节数，对应角色3 |
 | notify_address / notify_bytes | void* / uint64_t | 通知内存地址/字节数，对应角色4 |
@@ -357,7 +357,7 @@ int UbGetGraphPublishSnapshot(uint32_t capacity,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | capacity | uint32_t | `out_regions`数组容量 |
 | out_regions | UbShardRegion* | 调用方分配的分片内存信息数组 |
 | out_snapshot | UbGraphPublishSnapshot* | 非空的输出结构体 |
@@ -365,7 +365,7 @@ int UbGetGraphPublishSnapshot(uint32_t capacity,
 先传`capacity=0`、`out_regions=NULL`查询`region_count`，再分配足够容量的数组并再次调用。结果从`out_regions`读取，`out_snapshot->regions`始终为NULL。
 
 | 输出结构体 | 字段 | 类型 | 说明 |
-|------------|------|------|------|
+| ------------ | ------ | ------ | ------ |
 | UbShardRegion | shard_id | uint32_t | 分片号 |
 | UbShardRegion | graph_address / graph_bytes | void* / uint64_t | 第0层图内存地址/字节数 |
 | UbShardRegion | vector_address / vector_bytes | void* / uint64_t | 向量内存地址/字节数 |
@@ -396,7 +396,7 @@ int UbValidateShardLayout(uint32_t shard_id,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | shard_id | uint32_t | 对端资源所属的分片号 |
 | shard_count | uint32_t | 对端发布的全局分片数 |
 | entry_shard_id | uint32_t | 对端发布的全局入口点所属分片 |
@@ -422,7 +422,7 @@ int UbImportPeerHandles(uint32_t shard_id,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | shard_id | uint32_t | 对端分片号 |
 | role | uint32_t | 资源角色，取值0至4，见下表 |
 | rjetty_descriptor | const void* | 非空的对端端点描述数据 |
@@ -433,7 +433,7 @@ int UbImportPeerHandles(uint32_t shard_id,
 **资源角色说明**
 
 | role | 资源 |
-|------|------|
+| ------ | ------ |
 | 0 | topology：第0层图结构 |
 | 1 | vectors：基向量 |
 | 2 | distance-tasks：距离请求，对应邮箱requests段 |
@@ -522,7 +522,7 @@ int UbSearch(const float* query, uint32_t nq, uint32_t dim, uint32_t topk,
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | query | const float* | 非空，`nq × dim`个连续float值，不含NaN（Not a Number，非数值）或无穷值 |
 | nq | uint32_t | 本批查询向量数，范围为1至4096；更多向量须分批调用 |
 | dim | uint32_t | 向量维度，须与索引一致 |
@@ -551,7 +551,7 @@ int UbSearchWithTimeout(const float* query, uint32_t nq, uint32_t dim, uint32_t 
 **参数说明**
 
 | 参数 | 类型 | 说明 |
-|------|------|------|
+| ------ | ------ | ------ |
 | query | const float* | 非空，`nq × dim`个连续float值，不含NaN（Not a Number，非数值）或无穷值 |
 | nq | uint32_t | 本批查询向量数，范围为1至4096；更多向量须分批调用 |
 | dim | uint32_t | 向量维度，须与索引一致 |
@@ -671,7 +671,7 @@ const char* UbRpcLayout(void);
 ## 缩略语
 
 | 缩略语 | 英文全称 | 中文全称 |
-|--------|----------|----------|
+| -------- | ---------- | ---------- |
 | API | Application Programming Interface | 应用程序编程接口 |
 | CPU | Central Processing Unit | 中央处理器 |
 | EID | Endpoint Identifier | 端点标识符 |
