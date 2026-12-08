@@ -623,6 +623,7 @@ Status UrmaGraphReader::FinishConsume(GraphTicket ticket,
             static_cast<std::size_t>(meta_->M0) * sizeof(node_id_t)) {
           LOG_ERROR("UrmaGraphReader::FinishConsume view bytes {} != M0*{}",
                     view.bytes, sizeof(node_id_t));
+          ConsumeOperation(operation);
           return Status(StatusCode::kInternalError,
                         "prepared graph READ batch view size is invalid");
         }
@@ -1055,6 +1056,7 @@ Status PullVectorDistanceOracle::Finish(DistanceTicket ticket) {
         if (view.bytes != meta_->dim * sizeof(float)) {
           LOG_ERROR("PullVectorDistanceOracle::Finish view bytes {} != dim*{}",
                     view.bytes, sizeof(float));
+          ConsumeOperation(operation);
           return Status(StatusCode::kInternalError,
                         "prepared vector READ batch view size is invalid");
         }
@@ -1074,6 +1076,7 @@ Status PullVectorDistanceOracle::Finish(DistanceTicket ticket) {
         LOG_ERROR(
             "PullVectorDistanceOracle::Finish tail view bytes {} != dim*{}",
             view.bytes, sizeof(float));
+        ConsumeOperation(operation);
         return Status(StatusCode::kInternalError,
                       "prepared vector READ batch view size is invalid");
       }

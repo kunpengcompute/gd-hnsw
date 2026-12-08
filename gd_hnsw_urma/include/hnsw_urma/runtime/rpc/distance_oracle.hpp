@@ -138,6 +138,10 @@ private:
     std::uint64_t terminal_sequence{0};
     std::uint64_t terminal_nanoseconds{0};
     bool reclaim_required{false};
+    // Set once the owner has published the reclaim event, so a late response
+    // never republishes it. Reclaim consumption is still tracked separately by
+    // reclaim_received, which the owning Search worker sets in HandleReclaim.
+    bool reclaim_published{false};
     // Search-only flags.
     bool consumed{false};
     bool reclaim_received{false};

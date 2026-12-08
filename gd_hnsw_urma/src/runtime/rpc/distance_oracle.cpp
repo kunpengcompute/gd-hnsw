@@ -278,6 +278,7 @@ Result<RpcDistanceOracle::Operation *> RpcDistanceOracle::PrepareOperation(
   operation.consumed = false;
   operation.reclaim_received = false;
   operation.reclaim_required = false;
+  operation.reclaim_published = false;
   operation.exception_observed = false;
   operation.audit_position = UINT32_MAX;
   operation.query_lease = lease;
@@ -610,6 +611,12 @@ Status RpcDistanceOracle::OnRpcTaskTerminal(std::uint32_t owner,
     if (!operation.reclaim_required)
       return Status(StatusCode::kProtocolError,
                     "duplicate RPC terminal callback");
+    // A timed-out operation whose response was in flight may still arrive
+    // after the audit already published the reclaim. Drop the late republish
+    // so the owning Search worker observes the reclaim exactly once.
+    if (operation.reclaim_published)
+      return Status::Ok();
+    operation.reclaim_published = true;
     const RpcReclaimHandle reclaim{operation.search_worker, task.operation_slot,
                                    task.ticket};
     return events_->PublishRpcReclaim(ready_lane_base_ + owner, reclaim);

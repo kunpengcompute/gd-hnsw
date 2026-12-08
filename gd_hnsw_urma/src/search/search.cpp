@@ -1299,7 +1299,10 @@ struct HnswSearchTask::Impl {
       graph_terminal_notified = true;
     }
     if (!ready.ok()) {
-      graph_harvested = true;
+      // A failed poll still leaves the prepared operation published; mark it
+      // terminal so ConsumeTerminalResults reclaims the record via Finish,
+      // rather than harvesting (which would skip reclamation and leak it).
+      graph_terminal_notified = true;
     }
     CompleteControllerOperation();
   }
@@ -1321,7 +1324,10 @@ struct HnswSearchTask::Impl {
         operation.terminal_notified = true;
       }
       if (!ready.ok()) {
-        operation.harvested = true;
+        // A failed poll still leaves the prepared operation published; mark it
+        // terminal so ConsumeTerminalResults reclaims the record via Finish,
+        // rather than harvesting (which would skip reclamation and leak it).
+        operation.terminal_notified = true;
       }
       CompleteControllerOperation();
     }
@@ -1346,7 +1352,23 @@ struct HnswSearchTask::Impl {
       return;
     }
     if (controller.state() == RunState::kWaiting && now >= attempt_deadline) {
-      Fail(Status(StatusCode::kTimeout, "search operation deadline exceeded"));
+      if (ready_publisher != nullptr && state != QueryState::kWaitLayer0Graph) {
+        // Asynchronous RPC distances can still be in flight (kActive, not yet
+        // terminal) and Finish requires kTerminal. Request failure so the RPC
+        // audit observes the cancellation, drives the operations terminal, and
+        // reclaims them; the query fails once the wait converges.
+        auto failed = controller.RequestFailure(
+            key.generation, TerminalOutcome::kTimedOut, StatusCode::kTimeout);
+        if (!failed.ok()) {
+          Fail(failed);
+        }
+      } else {
+        // Graph waits and synchronous waits hold published records that Finish
+        // can reclaim immediately; do so before failing to avoid leaking them.
+        ReclaimOutstandingTickets();
+        Fail(
+            Status(StatusCode::kTimeout, "search operation deadline exceeded"));
+      }
     }
   }
 
@@ -1400,6 +1422,28 @@ struct HnswSearchTask::Impl {
       }
       operation.harvested = true;
       operation.terminal_notified = false;
+    }
+  }
+
+  // Reclaim prepared tickets still outstanding when a wait is abandoned on
+  // timeout. By the time a wait can time out every held ticket has already been
+  // published, so Finish runs its unconditional ConsumeOperation and returns
+  // the per-worker READ records to their pools, preventing cross-query
+  // accumulation that would exhaust the pool with kResourceExhausted. Tickets
+  // already harvested/released are skipped.
+  void ReclaimOutstandingTickets() noexcept {
+    if (graph_ticket.has_value() && !graph_harvested) {
+      (void)FinishGraphTicket();
+      graph_ticket.reset();
+      graph_harvested = true;
+    }
+    for (auto &record : distance_operations) {
+      if (!record.ticket.has_value() || record.harvested) {
+        continue;
+      }
+      (void)distance_oracle->Finish(*record.ticket);
+      record.ticket.reset();
+      record.harvested = true;
     }
   }
 
