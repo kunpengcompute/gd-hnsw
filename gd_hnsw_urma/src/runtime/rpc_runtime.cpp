@@ -1389,8 +1389,9 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
         *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
         continue;
       }
-      return Status(StatusCode::kProtocolError,
-                    "request arrived for a ready result slot with a new sequence");
+      return Status(
+          StatusCode::kProtocolError,
+          "request arrived for a ready result slot with a new sequence");
     }
     if (state != ResultSlotState::kFree) {
       return Status(StatusCode::kProtocolError,

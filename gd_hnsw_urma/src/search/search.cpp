@@ -1352,8 +1352,7 @@ struct HnswSearchTask::Impl {
       return;
     }
     if (controller.state() == RunState::kWaiting && now >= attempt_deadline) {
-      if (ready_publisher != nullptr &&
-          state != QueryState::kWaitLayer0Graph) {
+      if (ready_publisher != nullptr && state != QueryState::kWaitLayer0Graph) {
         // Asynchronous RPC distances can still be in flight (kActive, not yet
         // terminal) and Finish requires kTerminal. Request failure so the RPC
         // audit observes the cancellation, drives the operations terminal, and
@@ -1367,7 +1366,8 @@ struct HnswSearchTask::Impl {
         // Graph waits and synchronous waits hold published records that Finish
         // can reclaim immediately; do so before failing to avoid leaking them.
         ReclaimOutstandingTickets();
-        Fail(Status(StatusCode::kTimeout, "search operation deadline exceeded"));
+        Fail(
+            Status(StatusCode::kTimeout, "search operation deadline exceeded"));
       }
     }
   }
@@ -1427,10 +1427,10 @@ struct HnswSearchTask::Impl {
 
   // Reclaim prepared tickets still outstanding when a wait is abandoned on
   // timeout. By the time a wait can time out every held ticket has already been
-  // published, so Finish runs its unconditional ConsumeOperation and returns the
-  // per-worker READ records to their pools, preventing cross-query accumulation
-  // that would exhaust the pool with kResourceExhausted. Tickets already
-  // harvested/released are skipped.
+  // published, so Finish runs its unconditional ConsumeOperation and returns
+  // the per-worker READ records to their pools, preventing cross-query
+  // accumulation that would exhaust the pool with kResourceExhausted. Tickets
+  // already harvested/released are skipped.
   void ReclaimOutstandingTickets() noexcept {
     if (graph_ticket.has_value() && !graph_harvested) {
       (void)FinishGraphTicket();

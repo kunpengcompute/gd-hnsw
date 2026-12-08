@@ -677,8 +677,8 @@ Result<std::uint32_t> RpcDistanceOracle::AuditOwnerControl(
       operation.reclaim_published = true;
       const RpcReclaimHandle reclaim{operation.search_worker, event.slot,
                                      event.ticket};
-      auto published = events_->PublishRpcReclaim(ready_lane_base_ + owner_index,
-                                                  reclaim);
+      auto published =
+          events_->PublishRpcReclaim(ready_lane_base_ + owner_index, reclaim);
       if (!published.ok())
         return published;
     }
