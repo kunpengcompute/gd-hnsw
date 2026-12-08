@@ -669,19 +669,6 @@ Result<std::uint32_t> RpcDistanceOracle::AuditOwnerControl(
     auto terminal = CompleteOperation(operation, status, !removed.value());
     if (!terminal.ok())
       return terminal;
-    // When the response was already in flight the cancel could not retract it,
-    // so reclaim_required is set and the slot stays held until a (possibly
-    // never arriving) late response triggers the reclaim. Publish it now so an
-    // unresponsive peer cannot leak the query wire lease and block drain.
-    if (operation.reclaim_required && !operation.reclaim_published) {
-      operation.reclaim_published = true;
-      const RpcReclaimHandle reclaim{operation.search_worker, event.slot,
-                                     event.ticket};
-      auto published =
-          events_->PublishRpcReclaim(ready_lane_base_ + owner_index, reclaim);
-      if (!published.ok())
-        return published;
-    }
     ++completed;
   }
   return completed;
