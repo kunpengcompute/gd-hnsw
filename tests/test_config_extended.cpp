@@ -58,6 +58,7 @@ TEST(ConfigExtended, NumericOptionsRejectMissingInvalidAndOverflowValues) {
       "--read-progress-threads",
       "--rpc-progress-threads",
       "--max-active-queries-per-rank",
+      "--max-ef-search",
       "--visited-capacity",
       "--read-submit-depth",
       "--rpc-submit-depth",
@@ -89,6 +90,18 @@ TEST(ConfigExtended, NumericOptionsRejectMissingInvalidAndOverflowValues) {
       EXPECT_FALSE(Parse({option, value}).ok());
     }
   }
+}
+TEST(ConfigExtended, MaxEfSearchCeilingIsConfigurableAndBounded) {
+  // Request-boundary guard for the per-query scratch: ef sizes the minimax
+  // heap and the ef-derived visited table, so it needs an absolute ceiling.
+  EXPECT_EQ(Parse({}).value().config.max_ef_search, 32768U);
+  auto lowered = Parse({"--max-ef-search", "256"});
+  ASSERT_TRUE(lowered.ok()) << lowered.status().ToString();
+  EXPECT_EQ(lowered.value().config.max_ef_search, 256U);
+  EXPECT_FALSE(Parse({"--max-ef-search", "0"}).ok());
+  EXPECT_FALSE(Parse({"--max-ef-search", "256", "--ef-search", "257"}).ok());
+  EXPECT_TRUE(Parse({"--max-ef-search", "256", "--ef-search", "256"}).ok());
+  EXPECT_TRUE(Parse({"--max-ef-search", "256", "--ef-search", "auto"}).ok());
 }
 TEST(ConfigExtended, AcceptedOptionBranchesPreserveValues) {
   for (const auto option : {"--topk",

@@ -588,4 +588,153 @@ TEST(ReferenceRuntimeRpcRuntime,
   UB_REQUIRE_TRUE(server.value()->drained(0));
 }
 
+// Regression: a peer that re-arms the request notify of a slot whose response
+// is still in flight must not make the freed slot recompute and re-send the
+// request bytes that CompleteResultSend leaves behind. The peer can no longer
+// match such a response and declares its transport fatally broken.
+TEST(ReferenceRuntimeRpcRuntime, RpcServerDropsReplayedRequestSequence) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok() && shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      77, 3, 1, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto *notify =
+      memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0));
+  const auto post = [&](std::uint64_t sequence) {
+    auto encoded = EncodeDistanceBatchRequest(
+        sequence, std::span<const DistanceBatchRequestTaskInput>(&task, 1),
+        memory.value()->RequestSlot(0, 0));
+    UB_REQUIRE_TRUE(encoded.ok());
+    *notify = sequence;
+  };
+  post(9);
+  auto first =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(first.ok() && first.value());
+  UB_REQUIRE_TRUE(server.value()->MarkResultPosted({0, 0}, 9).ok());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}),
+                ResultSlotState::kInFlight);
+
+  // The peer re-arms the already answered sequence while the response is in
+  // flight. The notify is consumed and the replay dropped.
+  *notify = 9;
+  auto replayed =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(replayed.ok());
+  UB_REQUIRE_FALSE(replayed.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(
+      server.value()->worker_profile(0).request_slot_stale_sequence_dropped,
+      1U);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 1U);
+
+  // Freeing the slot must not resurrect the stale request, and a replay that
+  // arrives afterwards is dropped just the same.
+  UB_REQUIRE_TRUE(server.value()->CompleteResultSend({0, 0}, 9).ok());
+  *notify = 9;
+  auto after_free =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(after_free.ok());
+  UB_REQUIRE_FALSE(after_free.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 1U);
+  UB_REQUIRE_EQ(
+      server.value()->worker_profile(0).request_slot_stale_sequence_dropped,
+      2U);
+
+  // A genuinely new sequence on the same slot is still served.
+  post(10);
+  auto second =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(second.ok() && second.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kReady);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 2U);
+}
+
+// Regression: a malformed or mis-sequenced peer request must be refused
+// locally. Returning a Status here reaches RuntimeThreadGroup::RecordFailure,
+// which stops every runtime lane with no restart path, so one peer write would
+// otherwise take down this node's whole data plane.
+TEST(ReferenceRuntimeRpcRuntime,
+     RpcServerRefusesMalformedPeerRequestWithoutFailing) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok() && shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  auto *notify =
+      memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0));
+
+  // Undecodable request bytes.
+  auto slot = memory.value()->RequestSlot(0, 0);
+  for (auto &byte : slot)
+    byte = std::byte{0};
+  *notify = 7;
+  auto garbage =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(garbage.ok());
+  UB_REQUIRE_FALSE(garbage.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 1U);
+
+  // Notify word and batch sequence disagree.
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      77, 3, 1, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto encoded = EncodeDistanceBatchRequest(
+      20, std::span<const DistanceBatchRequestTaskInput>(&task, 1), slot);
+  UB_REQUIRE_TRUE(encoded.ok());
+  *notify = 19;
+  auto mismatched =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(mismatched.ok());
+  UB_REQUIRE_FALSE(mismatched.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 2U);
+
+  // A mis-routed task (shard owned by another rank) is refused the same way.
+  const DistanceBatchRequestTaskInput foreign{
+      78, 3, 0, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto routed = EncodeDistanceBatchRequest(
+      21, std::span<const DistanceBatchRequestTaskInput>(&foreign, 1), slot);
+  UB_REQUIRE_TRUE(routed.ok());
+  *notify = 21;
+  auto wrong_shard =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(wrong_shard.ok());
+  UB_REQUIRE_FALSE(wrong_shard.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 3U);
+
+  // The data plane is still healthy: a well-formed request is served.
+  *notify = 20;
+  auto accepted = EncodeDistanceBatchRequest(
+      20, std::span<const DistanceBatchRequestTaskInput>(&task, 1), slot);
+  UB_REQUIRE_TRUE(accepted.ok());
+  auto served =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(served.ok() && served.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kReady);
+}
+
 } // namespace hnsw_urma

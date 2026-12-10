@@ -367,6 +367,11 @@ struct DistanceWorkerProfile {
   std::uint64_t request_slot_scans{0};
   std::uint64_t request_slot_hits{0};
   std::uint64_t request_slot_blocked_by_result_inflight{0};
+  // Peer-written requests the server refused without failing its own data
+  // plane: malformed/stale/mis-routed batches. Non-zero means a peer is
+  // misbehaving (or racing), not that this node is unhealthy.
+  std::uint64_t request_slot_rejected{0};
+  std::uint64_t request_slot_stale_sequence_dropped{0};
   std::uint64_t request_batches{0};
   std::uint64_t request_tasks{0};
   std::uint64_t distance_values{0};
@@ -419,7 +424,18 @@ public:
 private:
   struct alignas(64) ResultSlotControl {
     std::atomic<ResultSlotState> state{ResultSlotState::kFree};
-    std::uint64_t request_sequence{0};
+    // The distance worker reads this field after observing state == kReady
+    // while the RPC owner clears it in CompleteResultSend before releasing the
+    // slot: the two accesses are concurrent and must therefore be atomic.
+    // A plain uint64_t here was a data race whose torn/stale read surfaced as
+    // a protocol error and took the data plane down.
+    std::atomic<std::uint64_t> request_sequence{0};
+    // Highest request sequence this slot has already answered. Request
+    // sequences are strictly increasing per peer (RpcClientOwner hands out
+    // next_request_sequence++), so a notify that is not above this value is a
+    // replay of an already answered request: drop it instead of recomputing
+    // and re-sending a stale response the peer can no longer match.
+    std::atomic<std::uint64_t> last_answered_sequence{0};
     std::uint32_t response_bytes{0};
     std::uint32_t task_count{0};
     std::uint32_t owner_worker{0};
@@ -434,6 +450,8 @@ private:
     std::atomic<std::uint64_t> request_slot_scans{0};
     std::atomic<std::uint64_t> request_slot_hits{0};
     std::atomic<std::uint64_t> request_slot_blocked_by_result_inflight{0};
+    std::atomic<std::uint64_t> request_slot_rejected{0};
+    std::atomic<std::uint64_t> request_slot_stale_sequence_dropped{0};
     std::atomic<std::uint64_t> request_batches{0};
     std::atomic<std::uint64_t> request_tasks{0};
     std::atomic<std::uint64_t> distance_values{0};
@@ -450,6 +468,14 @@ private:
   };
 
   RpcServerRuntime() = default;
+  // Decode, validate, compute and publish one already claimed request slot.
+  // Every failure it returns is attributable to either the peer-written
+  // request or a local invariant; PollAndProcessRequestSlot classifies the two
+  // and only lets local faults reach the caller's thread group.
+  [[nodiscard]] Status
+  ProcessClaimedRequestSlot(std::uint32_t worker, Metric metric, RpcSlotId id,
+                            std::uint64_t sequence, ResultSlotControl &control,
+                            AtomicWorkerProfile &profile) noexcept;
   [[nodiscard]] std::size_t SlotIndex(RpcSlotId id) const noexcept;
   [[nodiscard]] std::size_t
   QueryIndex(std::uint32_t source_rank,

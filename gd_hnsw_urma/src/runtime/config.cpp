@@ -345,6 +345,8 @@ ParseBenchmarkCommand(std::span<const std::string_view> arguments) {
       status = AssignU32(value, option, config.topk);
     } else if (option == "--ef-search") {
       status = AssignAutoU32(value, option, config.ef_search);
+    } else if (option == "--max-ef-search") {
+      status = AssignU32(value, option, config.max_ef_search);
     } else if (option == "--expand-batch") {
       status = AssignU32(value, option, config.expand_batch);
     } else if (option == "--distance-policy") {
@@ -498,6 +500,15 @@ ParseBenchmarkCommand(std::span<const std::string_view> arguments) {
   }
   if (config.expand_batch > 64) {
     return Status(StatusCode::kOutOfRange, "--expand-batch must be in [1,64]");
+  }
+  if (config.max_ef_search == 0) {
+    return Status(StatusCode::kInvalidArgument,
+                  "--max-ef-search must be at least one");
+  }
+  if (!config.ef_search.automatic &&
+      config.ef_search.value > config.max_ef_search) {
+    return Status(StatusCode::kInvalidArgument,
+                  "--ef-search must not exceed --max-ef-search");
   }
   if (!IsPowerOfTwo(config.request_ring_depth)) {
     return Status(StatusCode::kInvalidArgument,
@@ -1132,6 +1143,7 @@ BuildCanonicalRuntimeConfig(const RuntimeConfig &requested,
            {"rpc_submit_depth",
             std::to_string(effective.queues.depths.rpc_submit)},
            {"max_active_queries", std::to_string(requested.max_active_queries)},
+           {"max_ef_search", std::to_string(requested.max_ef_search)},
            {"visited_capacity", std::to_string(effective.visited_capacity)},
            {"urma_device", requested.urma_device},
            {"urma_device_map", UrmaDeviceMapText(requested.urma_device_map)},
@@ -1297,6 +1309,7 @@ Threads and admission:
   --read-progress-threads auto|N
   --rpc-progress-threads auto|N
   --max-active-queries-per-rank N  Default: 16
+  --max-ef-search N               Default: 32768; per-request ef ceiling
   --visited-capacity auto|N       N must be a power of two
   --queue-memory-budget-bytes N   Default: 1073741824
   --registered-rpc-memory-budget-bytes N

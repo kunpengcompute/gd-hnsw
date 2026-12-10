@@ -80,6 +80,16 @@ MilvusQueryExecutor::Submit(std::span<const float> queries, std::uint32_t nq,
                             std::uint32_t topk, std::uint32_t ef,
                             Clock::time_point request_deadline) {
   // Request boundary. Internal tasks receive validated geometry and values.
+  // ef is caller-supplied and sizes this request's scratch: MinimaxHeap
+  // entries plus the ef-derived visited table. Without an absolute ceiling a
+  // single request could ask for multi-GiB allocations per active slot and
+  // exhaust the node; the overflow check further down only rejects what no
+  // longer fits in a uint32. Reject out of range instead of trying to
+  // allocate and recovering from bad_alloc.
+  if (ef > config_.max_ef_search) {
+    return Status(StatusCode::kInvalidArgument,
+                  "UB query ef exceeds the configured max_ef_search ceiling");
+  }
   if (nq == 0 || nq > 4096 || queries.size() != std::size_t(nq) * meta_->dim ||
       topk == 0 || ef < topk ||
       !std::all_of(queries.begin(), queries.end(),
