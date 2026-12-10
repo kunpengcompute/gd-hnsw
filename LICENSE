@@ -34,7 +34,7 @@
 
 5.   免责声明与责任限制
 
-“软件”及其中的“贡献”在提供时不带任何明示或默示的担保。在任何情况下，“贡献者”或版权所有者不对任何人因使用“软件”或其中的“贡献”而引发的任何直接或间接损失承担责任，不论因何种原因导致或者基于何种法律理论,即使其曾被建议有此种损失的可能性。
+“软件”及其中的“贡献”在提供时不带任何明示或默示的担保。在任何情况下，“贡献者”或版权所有者不对任何人因使用“软件”或其中的“贡献”而引发的任何直接或间接损失承担责任，不论因何种原因导致或者基于何种法律理论，即使其曾被建议有此种损失的可能性。
 
 6.   语言
 
@@ -62,6 +62,8 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details.
 
+
+Mulan Permissive Software License，Version 2
 
 Mulan Permissive Software License，Version 2 (Mulan PSL v2)
 
@@ -91,7 +93,7 @@ Subject to the terms and conditions of this License, each Contributor hereby gra
 
 3. No Trademark License
 
-No trademark license is granted to use the trade names, trademarks, service marks, or product names of Contributor, except as required to fulfill notice requirements in section 4.
+No trademark license is granted to use the trade names, trademarks, service marks, or product names of Contributor, except as required to fulfill notice requirements in Section 4.
 
 4. Distribution Restriction
 
@@ -109,13 +111,13 @@ END OF THE TERMS AND CONDITIONS
 
 How to Apply the Mulan Permissive Software License，Version 2 (Mulan PSL v2) to Your Software
 
-To apply the Mulan PSL v2 to your work, for easy identification by recipients, you are suggested to complete following three steps:
+   To apply the Mulan PSL v2 to your work, for easy identification by recipients, you are suggested to complete following three steps:
 
-Fill in the blanks in following statement, including insert your software name, the year of the first publication of your software, and your name identified as the copyright owner;
+   i Fill in the blanks in following statement, including insert your software name, the year of the first publication of your software, and your name identified as the copyright owner;
 
-Create a file named "LICENSE" which contains the whole context of this License in the first directory of your software package;
+   ii Create a file named "LICENSE" which contains the whole context of this License in the first directory of your software package;
 
-Attach the statement to the appropriate annotated syntax at the beginning of each source file.
+   iii Attach the statement to the appropriate annotated syntax at the beginning of each source file.
 
 Copyright (c) 2026 Huawei Technologies Co., Ltd.
 gd-hnsw is licensed under Mulan PSL v2.
