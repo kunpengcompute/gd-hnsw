@@ -22,6 +22,7 @@
 #include <new>
 
 #include "hnsw_urma/core/checked_math.hpp"
+#include "hnsw_urma/core/log.hpp"
 #include "hnsw_urma/index/format.hpp"
 #include "hnsw_urma/transport/urma_resources.hpp"
 
@@ -69,6 +70,33 @@ Result<std::size_t> ActiveIndexCapacity(std::size_t maximum_entries) {
     capacity = next.value();
   }
   return capacity;
+}
+
+// The peer owns the request notify word: clear it with a release fence first so
+// no later store of ours can be observed before the slot is handed back.
+void ConsumeRequestNotify(std::uint64_t *notify) noexcept {
+  std::atomic_thread_fence(std::memory_order_release);
+  *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
+}
+
+// A request written by a peer may be malformed, replayed, mis-routed or shaped
+// so that its worst-case response does not fit: all of these are the peer's
+// fault. The server must answer nothing, reclaim the slot and keep serving,
+// because anything this function returns reaches the caller's thread group,
+// which turns it into stop_.request_stop() and permanently stops every lane of
+// this node's data plane (no restart path exists). Only a local invariant
+// failure may escalate that far.
+bool IsPeerRequestFault(const Status &status) noexcept {
+  switch (status.code()) {
+  case StatusCode::kProtocolError:
+  case StatusCode::kInvalidFormat:
+  case StatusCode::kInvalidArgument:
+  case StatusCode::kOutOfRange:
+  case StatusCode::kResourceExhausted:
+    return true;
+  default:
+    return false;
+  }
 }
 
 std::size_t ActiveTicketHash(std::uint32_t rank, ticket_t ticket) noexcept {
@@ -1378,34 +1406,50 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
     profile.request_slot_hits.fetch_add(1, std::memory_order_relaxed);
     auto &control = result_controls_[SlotIndex(id)];
     auto state = control.state.load(std::memory_order_acquire);
+    // Replay of a sequence this slot has already answered. Request sequences
+    // are strictly increasing per peer, so a notify at or below the last
+    // answered one carries no new work. Dropping it here is what keeps the
+    // deferral below safe: the notify survives the kInFlight window on
+    // purpose, CompleteResultSend does not erase the request bytes, and
+    // without this check the freed slot would decode those stale bytes again,
+    // recompute them and re-send a response for a sequence the peer has long
+    // retired - which makes the peer declare its own transport fatally broken.
+    if (observed.value() <=
+        control.last_answered_sequence.load(std::memory_order_acquire)) {
+      ConsumeRequestNotify(notify);
+      profile.request_slot_stale_sequence_dropped.fetch_add(
+          1, std::memory_order_relaxed);
+      continue;
+    }
     if (state == ResultSlotState::kInFlight) {
+      // A genuinely new request may be waiting behind the response that is
+      // still being written. Leave its notify armed and pick it up once the
+      // slot is free again.
       profile.request_slot_blocked_by_result_inflight.fetch_add(
           1, std::memory_order_relaxed);
       continue;
     }
     if (state == ResultSlotState::kReady) {
-      // A duplicate notify for a sequence already processed and awaiting send
-      // is benign (the peer may re-arm before the result is collected). Drop it
-      // idempotently instead of treating it as a fatal protocol error, and
-      // consume the notify so the slot is not rescanned in a tight loop.
-      if (control.request_sequence == observed.value()) {
-        std::atomic_thread_fence(std::memory_order_release);
-        *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
-        continue;
-      }
-      return Status(
-          StatusCode::kProtocolError,
-          "request arrived for a ready result slot with a new sequence");
+      // A new sequence while the previous result still waits to be sent: the
+      // peer reused the slot before collecting its response, which the
+      // protocol forbids. Consume the notify and count the refusal; failing
+      // the whole data plane over a peer's protocol violation is exactly the
+      // escalation this function must not perform.
+      ConsumeRequestNotify(notify);
+      profile.request_slot_rejected.fetch_add(1, std::memory_order_relaxed);
+      continue;
     }
     if (state != ResultSlotState::kFree) {
-      return Status(StatusCode::kProtocolError,
-                    "request arrived while its result slot is active");
+      // kComputing: this slot is still being processed. Leave the notify armed
+      // for the poll that owns it.
+      continue;
     }
     if (!control.state.compare_exchange_strong(
             state, ResultSlotState::kComputing, std::memory_order_acq_rel,
             std::memory_order_acquire)) {
-      return Status(StatusCode::kProtocolError,
-                    "request result slot claim raced unexpectedly");
+      // Lost the claim to a concurrent poll of the same slot; it will be
+      // rescanned.
+      continue;
     }
     // The slot is now kComputing and the request notify has been consumed.
     // Every error path below used to return directly, leaving the slot stuck in
@@ -1424,8 +1468,7 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
       }
     } reclaim{&control};
     cursor = (index + 1U) % slots.size();
-    std::atomic_thread_fence(std::memory_order_release);
-    *reinterpret_cast<volatile std::uint64_t *>(notify) = 0;
+    ConsumeRequestNotify(notify);
     if (profiling_enabled_) {
       control.request_notify_observed_nanoseconds = hit_at;
       const auto claimed_at = SteadyNowNanoseconds();
@@ -1434,148 +1477,169 @@ Result<bool> RpcServerRuntime::PollAndProcessRequestSlot(
       profile.request_poll_hit_to_claim_samples.fetch_add(
           1, std::memory_order_relaxed);
     }
-    const auto decode_started_at =
-        profiling_enabled_ ? SteadyNowNanoseconds() : 0;
-    auto request = DecodeDistanceBatchRequest(
-        memory_->RequestSlot(id.peer_rank, id.slot_id));
-    if (!request.ok())
-      return request.status();
-    if (request.value().header().batch_sequence != observed.value()) {
-      return Status(StatusCode::kProtocolError,
-                    "request notify and batch sequence disagree");
+    auto processed = ProcessClaimedRequestSlot(
+        worker, metric, id, observed.value(), control, profile);
+    if (!processed.ok()) {
+      // Reclaim first (the guard above runs on every exit), then decide who is
+      // at fault. A peer-induced fault is refused and counted; the data plane
+      // stays up and the peer can retire the slot with a fresh sequence.
+      if (!IsPeerRequestFault(processed))
+        return processed;
+      profile.request_slot_rejected.fetch_add(1, std::memory_order_relaxed);
+      LOG_WARN("[UB rpc_server] refused peer request rank={} slot={} seq={} "
+               "worker={}: {}",
+               id.peer_rank, id.slot_id, observed.value(), worker,
+               processed.ToString());
+      continue;
     }
-    if (profiling_enabled_) {
-      profile.request_decode_nanoseconds.fetch_add(SteadyNowNanoseconds() -
-                                                       decode_started_at,
-                                                   std::memory_order_relaxed);
-    }
-    std::uint64_t total_ids = 0;
-    for (std::size_t task_index = 0; task_index < request.value().task_count();
-         ++task_index) {
-      auto task = request.value().Task(task_index);
-      if (!task.ok())
-        return task.status();
-      total_ids += task.value().ids.size();
-      if (task.value().descriptor.owner_shard >= shard_to_rank_.size() ||
-          shard_to_rank_[task.value().descriptor.owner_shard] != local_rank_ ||
-          task.value().descriptor.query_slot_id >= max_active_queries_ ||
-          task.value().descriptor.dim != dim_ ||
-          task.value().ids.size() > max_ids_per_task_) {
-        return Status(StatusCode::kProtocolError,
-                      "request task routing or shape is invalid");
-      }
-    }
-    auto maximum_response = DistanceBatchResponseBytesForShape(
-        static_cast<std::uint32_t>(request.value().task_count()), total_ids);
-    if (!maximum_response.ok() ||
-        maximum_response.value() > memory_->config().response_capacity) {
-      return maximum_response.ok()
-                 ? Status(StatusCode::kResourceExhausted,
-                          "request worst-case response exceeds result slot")
-                 : maximum_response.status();
-    }
-    auto writer = DistanceBatchResponseWriter::Create(
-        observed.value(),
-        static_cast<std::uint32_t>(request.value().task_count()),
-        memory_->ResultSlot(id.peer_rank, id.slot_id));
-    if (!writer.ok())
-      return writer.status();
-    for (std::size_t task_index = 0; task_index < request.value().task_count();
-         ++task_index) {
-      auto task = request.value().Task(task_index);
-      if (!task.ok())
-        return task.status();
-      const auto query_index =
-          QueryIndex(id.peer_rank, task.value().descriptor.query_slot_id);
-      auto &query_slot = remote_query_slots_[query_index];
-      const auto query_started_at =
-          profiling_enabled_ ? SteadyNowNanoseconds() : 0;
-      if (query_slot.local_access.test_and_set(std::memory_order_acquire)) {
-        return Status(StatusCode::kProtocolError,
-                      "remote query slot has concurrent access");
-      }
-      auto query = std::span<float>(
-          remote_query_vectors_.get() + query_index * dim_, dim_);
-      const bool stores_query =
-          (task.value().descriptor.flags & kBatchHasQueryVector) != 0;
-      if (stores_query) {
-        std::copy(task.value().query_vector.begin(),
-                  task.value().query_vector.end(), query.begin());
-        query_slot.norm = ScalarDot(query, query);
-      }
-      if (profiling_enabled_) {
-        const auto elapsed = SteadyNowNanoseconds() - query_started_at;
-        (stores_query ? profile.query_slot_store_nanoseconds
-                      : profile.query_slot_load_nanoseconds)
-            .fetch_add(elapsed, std::memory_order_relaxed);
-      }
-      auto distances = std::span<float>(worker_distance_scratch_[worker])
-                           .first(task.value().ids.size());
-      const auto compute_started_at =
-          profiling_enabled_ ? SteadyNowNanoseconds() : 0;
-      auto computed = ComputeTask(metric, query, query_slot.norm,
-                                  task.value().ids, distances);
-      query_slot.local_access.clear(std::memory_order_release);
-      if (!computed.ok())
-        return computed;
-      if (profiling_enabled_) {
-        profile.distance_compute_nanoseconds.fetch_add(
-            SteadyNowNanoseconds() - compute_started_at,
-            std::memory_order_relaxed);
-      }
-      const auto encode_started_at =
-          profiling_enabled_ ? SteadyNowNanoseconds() : 0;
-      auto &survivor_ids = worker_id_scratch_[worker];
-      std::size_t survivor_count = 0;
-      if ((task.value().descriptor.flags & kBatchHasUpperDistance) != 0) {
-        for (std::size_t value = 0; value < distances.size(); ++value) {
-          if (distances[value] <= task.value().descriptor.upper_distance) {
-            survivor_ids[survivor_count] = task.value().ids[value];
-            distances[survivor_count] = distances[value];
-            ++survivor_count;
-          }
-        }
-      } else {
-        survivor_count = task.value().ids.size();
-        std::copy(task.value().ids.begin(), task.value().ids.end(),
-                  survivor_ids.begin());
-      }
-      auto appended = writer.value().Append(
-          task.value().descriptor.task_ticket,
-          task.value().descriptor.query_slot_id,
-          std::span<const node_id_t>(survivor_ids).first(survivor_count),
-          std::span<const float>(distances).first(survivor_count));
-      if (!appended.ok())
-        return appended;
-      if (profiling_enabled_) {
-        profile.filter_and_response_encode_nanoseconds.fetch_add(
-            SteadyNowNanoseconds() - encode_started_at,
-            std::memory_order_relaxed);
-      }
-    }
-    auto response_bytes = writer.value().Finish();
-    if (!response_bytes.ok())
-      return response_bytes.status();
-    control.request_sequence = observed.value();
-    control.response_bytes = static_cast<std::uint32_t>(response_bytes.value());
-    control.task_count =
-        static_cast<std::uint32_t>(request.value().task_count());
-    control.ready_nanoseconds = profiling_enabled_ ? SteadyNowNanoseconds() : 0;
-    control.state.store(ResultSlotState::kReady, std::memory_order_release);
-    const auto owner = rpc_owner_by_rank_[id.peer_rank];
-    if (result_adaptive_notifications_enabled_)
-      result_ready_[owner].Notify();
-    profile.request_batches.fetch_add(1, std::memory_order_relaxed);
-    profile.request_tasks.fetch_add(request.value().task_count(),
-                                    std::memory_order_relaxed);
-    profile.distance_values.fetch_add(total_ids, std::memory_order_relaxed);
-    profile.result_ready_publications.fetch_add(1, std::memory_order_relaxed);
     profile.busy_iterations.fetch_add(1, std::memory_order_relaxed);
     return true;
   }
   const timespec ts{0, IdleTime};
   (void)::nanosleep(&ts, nullptr);
   return false;
+}
+
+Status RpcServerRuntime::ProcessClaimedRequestSlot(
+    std::uint32_t worker, Metric metric, RpcSlotId id, std::uint64_t sequence,
+    ResultSlotControl &control, AtomicWorkerProfile &profile) noexcept {
+  const auto decode_started_at =
+      profiling_enabled_ ? SteadyNowNanoseconds() : 0;
+  auto request = DecodeDistanceBatchRequest(
+      memory_->RequestSlot(id.peer_rank, id.slot_id));
+  if (!request.ok())
+    return request.status();
+  if (request.value().header().batch_sequence != sequence) {
+    return Status(StatusCode::kProtocolError,
+                  "request notify and batch sequence disagree");
+  }
+  if (profiling_enabled_) {
+    profile.request_decode_nanoseconds.fetch_add(
+        SteadyNowNanoseconds() - decode_started_at, std::memory_order_relaxed);
+  }
+  std::uint64_t total_ids = 0;
+  for (std::size_t task_index = 0; task_index < request.value().task_count();
+       ++task_index) {
+    auto task = request.value().Task(task_index);
+    if (!task.ok())
+      return task.status();
+    total_ids += task.value().ids.size();
+    if (task.value().descriptor.owner_shard >= shard_to_rank_.size() ||
+        shard_to_rank_[task.value().descriptor.owner_shard] != local_rank_ ||
+        task.value().descriptor.query_slot_id >= max_active_queries_ ||
+        task.value().descriptor.dim != dim_ ||
+        task.value().ids.size() > max_ids_per_task_) {
+      return Status(StatusCode::kProtocolError,
+                    "request task routing or shape is invalid");
+    }
+  }
+  auto maximum_response = DistanceBatchResponseBytesForShape(
+      static_cast<std::uint32_t>(request.value().task_count()), total_ids);
+  if (!maximum_response.ok() ||
+      maximum_response.value() > memory_->config().response_capacity) {
+    return maximum_response.ok()
+               ? Status(StatusCode::kResourceExhausted,
+                        "request worst-case response exceeds result slot")
+               : maximum_response.status();
+  }
+  auto writer = DistanceBatchResponseWriter::Create(
+      sequence, static_cast<std::uint32_t>(request.value().task_count()),
+      memory_->ResultSlot(id.peer_rank, id.slot_id));
+  if (!writer.ok())
+    return writer.status();
+  for (std::size_t task_index = 0; task_index < request.value().task_count();
+       ++task_index) {
+    auto task = request.value().Task(task_index);
+    if (!task.ok())
+      return task.status();
+    const auto query_index =
+        QueryIndex(id.peer_rank, task.value().descriptor.query_slot_id);
+    auto &query_slot = remote_query_slots_[query_index];
+    const auto query_started_at =
+        profiling_enabled_ ? SteadyNowNanoseconds() : 0;
+    if (query_slot.local_access.test_and_set(std::memory_order_acquire)) {
+      return Status(StatusCode::kProtocolError,
+                    "remote query slot has concurrent access");
+    }
+    auto query = std::span<float>(
+        remote_query_vectors_.get() + query_index * dim_, dim_);
+    const bool stores_query =
+        (task.value().descriptor.flags & kBatchHasQueryVector) != 0;
+    if (stores_query) {
+      std::copy(task.value().query_vector.begin(),
+                task.value().query_vector.end(), query.begin());
+      query_slot.norm = ScalarDot(query, query);
+    }
+    if (profiling_enabled_) {
+      const auto elapsed = SteadyNowNanoseconds() - query_started_at;
+      (stores_query ? profile.query_slot_store_nanoseconds
+                    : profile.query_slot_load_nanoseconds)
+          .fetch_add(elapsed, std::memory_order_relaxed);
+    }
+    auto distances = std::span<float>(worker_distance_scratch_[worker])
+                         .first(task.value().ids.size());
+    const auto compute_started_at =
+        profiling_enabled_ ? SteadyNowNanoseconds() : 0;
+    auto computed = ComputeTask(metric, query, query_slot.norm,
+                                task.value().ids, distances);
+    query_slot.local_access.clear(std::memory_order_release);
+    if (!computed.ok())
+      return computed;
+    if (profiling_enabled_) {
+      profile.distance_compute_nanoseconds.fetch_add(SteadyNowNanoseconds() -
+                                                         compute_started_at,
+                                                     std::memory_order_relaxed);
+    }
+    const auto encode_started_at =
+        profiling_enabled_ ? SteadyNowNanoseconds() : 0;
+    auto &survivor_ids = worker_id_scratch_[worker];
+    std::size_t survivor_count = 0;
+    if ((task.value().descriptor.flags & kBatchHasUpperDistance) != 0) {
+      for (std::size_t value = 0; value < distances.size(); ++value) {
+        if (distances[value] <= task.value().descriptor.upper_distance) {
+          survivor_ids[survivor_count] = task.value().ids[value];
+          distances[survivor_count] = distances[value];
+          ++survivor_count;
+        }
+      }
+    } else {
+      survivor_count = task.value().ids.size();
+      std::copy(task.value().ids.begin(), task.value().ids.end(),
+                survivor_ids.begin());
+    }
+    auto appended = writer.value().Append(
+        task.value().descriptor.task_ticket,
+        task.value().descriptor.query_slot_id,
+        std::span<const node_id_t>(survivor_ids).first(survivor_count),
+        std::span<const float>(distances).first(survivor_count));
+    if (!appended.ok())
+      return appended;
+    if (profiling_enabled_) {
+      profile.filter_and_response_encode_nanoseconds.fetch_add(
+          SteadyNowNanoseconds() - encode_started_at,
+          std::memory_order_relaxed);
+    }
+  }
+  auto response_bytes = writer.value().Finish();
+  if (!response_bytes.ok())
+    return response_bytes.status();
+  control.request_sequence.store(sequence, std::memory_order_relaxed);
+  control.response_bytes = static_cast<std::uint32_t>(response_bytes.value());
+  control.task_count = static_cast<std::uint32_t>(request.value().task_count());
+  control.ready_nanoseconds = profiling_enabled_ ? SteadyNowNanoseconds() : 0;
+  // Published before the slot is handed on: from here a repeat of this
+  // sequence is a replay the poll loop drops instead of recomputing.
+  control.last_answered_sequence.store(sequence, std::memory_order_release);
+  control.state.store(ResultSlotState::kReady, std::memory_order_release);
+  const auto owner = rpc_owner_by_rank_[id.peer_rank];
+  if (result_adaptive_notifications_enabled_)
+    result_ready_[owner].Notify();
+  profile.request_batches.fetch_add(1, std::memory_order_relaxed);
+  profile.request_tasks.fetch_add(request.value().task_count(),
+                                  std::memory_order_relaxed);
+  profile.distance_values.fetch_add(total_ids, std::memory_order_relaxed);
+  profile.result_ready_publications.fetch_add(1, std::memory_order_relaxed);
+  return Status::Ok();
 }
 
 Result<std::optional<ReadyResultSlot>>
@@ -1593,7 +1657,8 @@ RpcServerRuntime::TryGetReadyResult(std::uint32_t rpc_owner) noexcept {
         ResultSlotState::kReady) {
       continue;
     }
-    if (control.request_sequence == 0 || control.response_bytes == 0 ||
+    if (control.request_sequence.load(std::memory_order_acquire) == 0 ||
+        control.response_bytes == 0 ||
         control.response_bytes > memory_->config().response_capacity ||
         control.task_count == 0) {
       return Status(StatusCode::kProtocolError,
@@ -1601,9 +1666,9 @@ RpcServerRuntime::TryGetReadyResult(std::uint32_t rpc_owner) noexcept {
     }
     cursor = (index + 1U) % slots.size();
     return std::optional<ReadyResultSlot>(ReadyResultSlot{
-        id, control.request_sequence, control.task_count,
-        control.response_bytes, control.request_notify_observed_nanoseconds,
-        control.ready_nanoseconds,
+        id, control.request_sequence.load(std::memory_order_acquire),
+        control.task_count, control.response_bytes,
+        control.request_notify_observed_nanoseconds, control.ready_nanoseconds,
         memory_->ResultSlot(id.peer_rank, id.slot_id)
             .first(control.response_bytes)});
   }
@@ -1617,7 +1682,7 @@ Status RpcServerRuntime::MarkResultPosted(RpcSlotId id,
     return Status(StatusCode::kInvalidArgument, "result slot is invalid");
   }
   auto &control = result_controls_[SlotIndex(id)];
-  if (control.request_sequence != sequence) {
+  if (control.request_sequence.load(std::memory_order_acquire) != sequence) {
     return Status(StatusCode::kProtocolError,
                   "result sequence changed before post");
   }
@@ -1637,7 +1702,7 @@ Status RpcServerRuntime::AbortResultPost(RpcSlotId id,
     return Status(StatusCode::kInvalidArgument, "result slot is invalid");
   }
   auto &control = result_controls_[SlotIndex(id)];
-  if (control.request_sequence != sequence) {
+  if (control.request_sequence.load(std::memory_order_acquire) != sequence) {
     return Status(StatusCode::kProtocolError,
                   "result sequence changed before post rollback");
   }
@@ -1663,11 +1728,11 @@ Status RpcServerRuntime::CompleteResultSend(RpcSlotId id,
     return Status(StatusCode::kProtocolError,
                   "result slot is not in flight at completion");
   }
-  if (control.request_sequence != sequence) {
+  if (control.request_sequence.load(std::memory_order_acquire) != sequence) {
     return Status(StatusCode::kProtocolError,
                   "result sequence changed before completion");
   }
-  control.request_sequence = 0;
+  control.request_sequence.store(0, std::memory_order_release);
   control.response_bytes = 0;
   control.task_count = 0;
   if (profiling_enabled_)
@@ -1706,13 +1771,17 @@ RpcServerRuntime::worker_profile(std::uint32_t worker) const noexcept {
     std::uint64_t DistanceWorkerProfile::*dest;
     std::atomic<std::uint64_t> AtomicWorkerProfile::*src;
   };
-  constexpr std::array<FieldPair, 16> kFields = {{
+  constexpr std::array<FieldPair, 18> kFields = {{
       {&DistanceWorkerProfile::request_slot_scans,
        &AtomicWorkerProfile::request_slot_scans},
       {&DistanceWorkerProfile::request_slot_hits,
        &AtomicWorkerProfile::request_slot_hits},
       {&DistanceWorkerProfile::request_slot_blocked_by_result_inflight,
        &AtomicWorkerProfile::request_slot_blocked_by_result_inflight},
+      {&DistanceWorkerProfile::request_slot_rejected,
+       &AtomicWorkerProfile::request_slot_rejected},
+      {&DistanceWorkerProfile::request_slot_stale_sequence_dropped,
+       &AtomicWorkerProfile::request_slot_stale_sequence_dropped},
       {&DistanceWorkerProfile::request_batches,
        &AtomicWorkerProfile::request_batches},
       {&DistanceWorkerProfile::request_tasks,

@@ -61,6 +61,7 @@ BuildMilvusRuntimeConfig(const MilvusUbRuntime::Knobs &k) {
       "--read-progress-threads",
       "--rpc-progress-threads",
       "--max-active-queries-per-rank",
+      "--max-ef-search",
       "--cpu-bind",
       "--cpu-layout",
       "--read-progress-mode",

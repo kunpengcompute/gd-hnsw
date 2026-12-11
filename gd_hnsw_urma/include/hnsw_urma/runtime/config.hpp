@@ -51,6 +51,13 @@ struct RuntimeConfig {
 
   std::uint32_t topk{10};
   AutoU32 ef_search;
+  // Hard ceiling on the per-request ef a caller may ask for. Request-boundary
+  // guard, not a tuning knob: ef sizes the per-query scratch (MinimaxHeap
+  // entries plus an ef-derived visited table), so an unbounded ef lets one
+  // search request demand multi-GiB allocations per active slot. 32768 matches
+  // the ef range Milvus itself accepts for HNSW, so no legitimate request is
+  // refused; lower it on memory-constrained hosts.
+  std::uint32_t max_ef_search{32768};
   std::uint32_t expand_batch{1};
   DistancePolicy distance_policy{DistancePolicy::kAuto};
   std::uint32_t pull_threshold{4};
