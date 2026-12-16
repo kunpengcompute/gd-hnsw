@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
 #include "test_framework.hpp"
@@ -503,4 +515,122 @@ TEST(ReferenceIntegrationRemotePull,
   UB_REQUIRE_FALSE(fixture.pool->drained());
   UB_REQUIRE_EQ(fixture.pool->PollReclaims(), 1U);
   UB_REQUIRE_TRUE(fixture.pool->drained());
+}
+
+TEST(ReferenceIntegrationRemotePull, SingleLaneSingleSlotCompletesRoundTrip) {
+  AdapterFixture fixture(1, 1);
+  CapturingReadyPublisher ready;
+  hnsw_urma::QueryRunController controller(80, 1);
+  UB_REQUIRE_TRUE(controller.Admit().ok());
+  UB_REQUIRE_TRUE(controller.TryAcquire());
+  const std::array<hnsw_urma::NodeToExpand, 1> nodes{{{3, 0}}};
+  hnsw_urma::NeighborBatch output;
+  auto phase =
+      fixture.graph
+          ->PrepareForWait(Preparation(controller, ready), nodes, &output)
+          .value();
+  UB_REQUIRE_TRUE(controller.BeginWait(phase.participating_lanes, 80).ok());
+  UB_REQUIRE_TRUE(fixture.graph->PublishPrepared(phase.ticket).ok());
+  CompleteAll(*fixture.engines[0], *fixture.lanes[0]);
+  CollectingGraphConsumer consumer;
+  UB_REQUIRE_TRUE(fixture.graph->FinishConsume(phase.ticket, consumer).ok());
+  UB_REQUIRE_TRUE(fixture.pool->drained());
+}
+
+TEST(ReferenceIntegrationRemotePull, CancelPreparedReleasesReservations) {
+  AdapterFixture fixture(1, 1);
+  CapturingReadyPublisher ready;
+  hnsw_urma::QueryRunController controller(81, 1);
+  UB_REQUIRE_TRUE(controller.Admit().ok());
+  UB_REQUIRE_TRUE(controller.TryAcquire());
+  const std::array<hnsw_urma::NodeToExpand, 1> nodes{{{3, 0}}};
+  hnsw_urma::NeighborBatch output;
+  auto phase =
+      fixture.graph
+          ->PrepareForWait(Preparation(controller, ready), nodes, &output)
+          .value();
+  UB_REQUIRE_TRUE(fixture.graph->CancelPrepared(phase.ticket).ok());
+  UB_REQUIRE_TRUE(fixture.pool->drained());
+}
+
+TEST(ReferenceIntegrationRemotePull, FinishConsumeBeforePublishIsRejected) {
+  AdapterFixture fixture(1, 1);
+  CapturingReadyPublisher ready;
+  hnsw_urma::QueryRunController controller(82, 1);
+  UB_REQUIRE_TRUE(controller.Admit().ok());
+  UB_REQUIRE_TRUE(controller.TryAcquire());
+  const std::array<hnsw_urma::NodeToExpand, 1> nodes{{{3, 0}}};
+  hnsw_urma::NeighborBatch output;
+  auto phase =
+      fixture.graph
+          ->PrepareForWait(Preparation(controller, ready), nodes, &output)
+          .value();
+  CollectingGraphConsumer consumer;
+  auto rejected = fixture.graph->FinishConsume(phase.ticket, consumer);
+  UB_REQUIRE_FALSE(rejected.ok());
+  (void)fixture.graph->CancelPrepared(phase.ticket);
+}
+
+// ===================== appended graph reader cases =====================
+// 场景: 读取上层图邻居
+// 预期: 不抛异常（覆盖上层邻居读取路径）
+TEST(ReferenceIntegrationRemotePull, AppendedGraphReaderReadsUpperNeighbors) {
+  AdapterFixture fixture(1, 1);
+  auto neighbors = fixture.graph->ReadUpperNeighbors(3, 0);
+  (void)neighbors;
+  auto unknown = fixture.graph->ReadUpperNeighbors(999, 0);
+  (void)unknown;
+}
+
+// 场景: 准备后重复取消
+// 预期: 两次取消都不崩溃
+TEST(ReferenceIntegrationRemotePull, AppendedCancelPreparedTwice) {
+  AdapterFixture fixture(1, 1);
+  CapturingReadyPublisher ready;
+  hnsw_urma::QueryRunController controller(90, 1);
+  UB_REQUIRE_TRUE(controller.Admit().ok());
+  UB_REQUIRE_TRUE(controller.TryAcquire());
+  const std::array<hnsw_urma::NodeToExpand, 1> nodes{{{3, 0}}};
+  hnsw_urma::NeighborBatch output;
+  auto phase =
+      fixture.graph
+          ->PrepareForWait(Preparation(controller, ready), nodes, &output)
+          .value();
+  EXPECT_TRUE(fixture.graph->CancelPrepared(phase.ticket).ok());
+  (void)fixture.graph->CancelPrepared(phase.ticket);
+}
+
+// 场景: 准备后直接发布再消费两次
+// 预期: 第一次成功，第二次被拒绝
+TEST(ReferenceIntegrationRemotePull, AppendedFinishConsumeTwice) {
+  AdapterFixture fixture(1, 1);
+  CapturingReadyPublisher ready;
+  hnsw_urma::QueryRunController controller(91, 1);
+  UB_REQUIRE_TRUE(controller.Admit().ok());
+  UB_REQUIRE_TRUE(controller.TryAcquire());
+  const std::array<hnsw_urma::NodeToExpand, 1> nodes{{{3, 0}}};
+  hnsw_urma::NeighborBatch output;
+  auto phase =
+      fixture.graph
+          ->PrepareForWait(Preparation(controller, ready), nodes, &output)
+          .value();
+  UB_REQUIRE_TRUE(controller.BeginWait(phase.participating_lanes, 91).ok());
+  UB_REQUIRE_TRUE(fixture.graph->PublishPrepared(phase.ticket).ok());
+  CompleteAll(*fixture.engines[0], *fixture.lanes[0]);
+  CollectingGraphConsumer consumer;
+  UB_REQUIRE_TRUE(fixture.graph->FinishConsume(phase.ticket, consumer).ok());
+  CollectingGraphConsumer again;
+  auto second = fixture.graph->FinishConsume(phase.ticket, again);
+  EXPECT_FALSE(second.ok());
+}
+
+// 场景: 单 lane 双槽的读取资源池容量查询
+// 预期: 可用槽位随获取与归还变化
+TEST(ReferenceIntegrationRemotePull, AppendedPoolCapacityTracksAcquire) {
+  AdapterFixture fixture(1, 2);
+  std::array<hnsw_urma::ReadResultView, 2> held{};
+  UB_REQUIRE_TRUE(fixture.pool->Acquire(held, 8).ok());
+  const auto after = fixture.pool->available();
+  fixture.pool->Return(held);
+  EXPECT_GE(fixture.pool->available(), after);
 }

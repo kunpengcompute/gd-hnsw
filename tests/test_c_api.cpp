@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "fixture.hpp"
 #include "hnsw_urma/milvus_query_executor.hpp"
 #include "hnsw_urma/milvus_ub_runtime.hpp"
@@ -355,3 +367,8 @@ TEST_F(CApi, QueryExecutorValidatesAdmissionBeforePublishingTasks) {
   stopped.request_stop();
   EXPECT_TRUE(executor->Search(stopped.get_token(), 0).ok());
 }
+TEST_F(CApi, NullConfigRejected) {
+  EXPECT_NE(UbConfigure(nullptr), 0);
+}
+TEST_F(CApi, NullCpus) { UbConfig c{}; c.allowed_cpu_count = 2; EXPECT_NE(UbConfigure(  &c), 0); }
+TEST_F(CApi, NullEst) { std::uint64_t b = 0; EXPECT_NE(UbEstimateRuntimeMemory(nullptr, 0, &b), 0); }

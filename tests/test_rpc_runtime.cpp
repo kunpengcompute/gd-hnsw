@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
 #include "test_framework.hpp"
@@ -577,4 +589,350 @@ TEST(ReferenceRuntimeRpcRuntime,
   UB_REQUIRE_TRUE(server.value()->drained(0));
 }
 
+// Regression: a peer that re-arms the request notify of a slot whose response
+// is still in flight must not make the freed slot recompute and re-send the
+// request bytes that CompleteResultSend leaves behind. The peer can no longer
+// match such a response and declares its transport fatally broken.
+TEST(ReferenceRuntimeRpcRuntime, RpcServerDropsReplayedRequestSequence) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok() && shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      77, 3, 1, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto *notify =
+      memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0));
+  const auto post = [&](std::uint64_t sequence) {
+    auto encoded = EncodeDistanceBatchRequest(
+        sequence, std::span<const DistanceBatchRequestTaskInput>(&task, 1),
+        memory.value()->RequestSlot(0, 0));
+    UB_REQUIRE_TRUE(encoded.ok());
+    *notify = sequence;
+  };
+  post(9);
+  auto first =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(first.ok() && first.value());
+  UB_REQUIRE_TRUE(server.value()->MarkResultPosted({0, 0}, 9).ok());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}),
+                ResultSlotState::kInFlight);
+
+  // The peer re-arms the already answered sequence while the response is in
+  // flight. The notify is consumed and the replay dropped.
+  *notify = 9;
+  auto replayed =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(replayed.ok());
+  UB_REQUIRE_FALSE(replayed.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(
+      server.value()->worker_profile(0).request_slot_stale_sequence_dropped,
+      1U);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 1U);
+
+  // Freeing the slot must not resurrect the stale request, and a replay that
+  // arrives afterwards is dropped just the same.
+  UB_REQUIRE_TRUE(server.value()->CompleteResultSend({0, 0}, 9).ok());
+  *notify = 9;
+  auto after_free =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(after_free.ok());
+  UB_REQUIRE_FALSE(after_free.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 1U);
+  UB_REQUIRE_EQ(
+      server.value()->worker_profile(0).request_slot_stale_sequence_dropped,
+      2U);
+
+  // A genuinely new sequence on the same slot is still served.
+  post(10);
+  auto second =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(second.ok() && second.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kReady);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_batches, 2U);
+}
+
+// Regression: a malformed or mis-sequenced peer request must be refused
+// locally. Returning a Status here reaches RuntimeThreadGroup::RecordFailure,
+// which stops every runtime lane with no restart path, so one peer write would
+// otherwise take down this node's whole data plane.
+TEST(ReferenceRuntimeRpcRuntime,
+     RpcServerRefusesMalformedPeerRequestWithoutFailing) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok() && shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  auto *notify =
+      memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0));
+
+  // Undecodable request bytes.
+  auto slot = memory.value()->RequestSlot(0, 0);
+  for (auto &byte : slot)
+    byte = std::byte{0};
+  *notify = 7;
+  auto garbage =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(garbage.ok());
+  UB_REQUIRE_FALSE(garbage.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 1U);
+
+  // Notify word and batch sequence disagree.
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      77, 3, 1, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto encoded = EncodeDistanceBatchRequest(
+      20, std::span<const DistanceBatchRequestTaskInput>(&task, 1), slot);
+  UB_REQUIRE_TRUE(encoded.ok());
+  *notify = 19;
+  auto mismatched =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(mismatched.ok());
+  UB_REQUIRE_FALSE(mismatched.value());
+  UB_REQUIRE_EQ(*notify, 0U);
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 2U);
+
+  // A mis-routed task (shard owned by another rank) is refused the same way.
+  const DistanceBatchRequestTaskInput foreign{
+      78, 3, 0, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto routed = EncodeDistanceBatchRequest(
+      21, std::span<const DistanceBatchRequestTaskInput>(&foreign, 1), slot);
+  UB_REQUIRE_TRUE(routed.ok());
+  *notify = 21;
+  auto wrong_shard =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(wrong_shard.ok());
+  UB_REQUIRE_FALSE(wrong_shard.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kFree);
+  UB_REQUIRE_EQ(server.value()->worker_profile(0).request_slot_rejected, 3U);
+
+  // The data plane is still healthy: a well-formed request is served.
+  *notify = 20;
+  auto accepted = EncodeDistanceBatchRequest(
+      20, std::span<const DistanceBatchRequestTaskInput>(&task, 1), slot);
+  UB_REQUIRE_TRUE(accepted.ok());
+  auto served =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(served.ok() && served.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kReady);
+}
+
 } // namespace hnsw_urma
+
+// 场景: 远端距离任务形状不匹配
+
+using namespace hnsw_urma;
+
+// 场景: 距离请求包含 4 个 ID，走向量化 batch4 路径
+// 预期: 成功产出 Ready 结果
+TEST(ReferenceRuntimeRpcRuntime, ComputeTaskProcessesBatch4Requests) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok());
+  UB_REQUIRE_TRUE(shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  const std::array<node_id_t, 4> ids{10, 11, 12, 13};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      101, 3, 1, kBatchHasQueryVector | kBatchUseDotNorm, ids, query, 2, 0.0F};
+  auto request_slot = memory.value()->RequestSlot(0, 0);
+  auto encoded = EncodeDistanceBatchRequest(
+      11, std::span<const DistanceBatchRequestTaskInput>(&task, 1),
+      request_slot);
+  UB_REQUIRE_TRUE(encoded.ok());
+  *memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0)) =
+      11;
+  auto progressed =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(progressed.ok());
+  UB_REQUIRE_TRUE(progressed.value());
+  auto ready = server.value()->TryGetReadyResult(0);
+  UB_REQUIRE_TRUE(ready.ok() && ready.value().has_value());
+  auto response = DecodeDistanceBatchResponse(ready.value()->payload);
+  UB_REQUIRE_TRUE(response.ok());
+  auto decoded = response.value().Task(0);
+  UB_REQUIRE_TRUE(decoded.ok());
+  UB_REQUIRE_EQ(decoded.value().distances.size(), 4U);
+}
+
+// 场景: 内积度量走通用 ComputeDistanceBatch 路径
+// 预期: 成功产出 Ready 结果
+TEST(ReferenceRuntimeRpcRuntime, ComputeTaskProcessesInnerProductRequests) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok());
+  UB_REQUIRE_TRUE(shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server =
+      RpcServerRuntime::Create(*memory.value(), 1, 8, 1, shard_to_rank, owners,
+                               8, 2, true, &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      102, 3, 1, kBatchHasQueryVector, ids, query, 2, 0.0F};
+  auto request_slot = memory.value()->RequestSlot(0, 0);
+  auto encoded = EncodeDistanceBatchRequest(
+      12, std::span<const DistanceBatchRequestTaskInput>(&task, 1),
+      request_slot);
+  UB_REQUIRE_TRUE(encoded.ok());
+  *memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0)) =
+      12;
+  auto progressed = server.value()->PollAndProcessRequestSlot(
+      0, Metric::kInnerProduct, visibility);
+  UB_REQUIRE_TRUE(progressed.ok());
+  UB_REQUIRE_TRUE(progressed.value());
+  auto ready = server.value()->TryGetReadyResult(0);
+  UB_REQUIRE_TRUE(ready.ok() && ready.value().has_value());
+}
+
+// ===================== appended unit cases =====================
+using namespace hnsw_urma;
+
+namespace {
+
+Status RunDistanceRequestNoAssert(Metric metric, std::span<const node_id_t> ids,
+                                  std::span<const float> query,
+                                  std::uint32_t dim, std::uint32_t flags,
+                                  std::uint32_t seq,
+                                  std::uint32_t ticket_base) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  if (!memory.ok()) return memory.status();
+  auto shard = MakeShard();
+  if (!shard.ok()) return shard.status();
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server = RpcServerRuntime::Create(*memory.value(), 1, 8, 1,
+                                         shard_to_rank, owners, 8, 2, true,
+                                         &shard.value());
+  if (!server.ok()) return server.status();
+  HostVisibility visibility;
+  const DistanceBatchRequestTaskInput task{
+      ticket_base, 1, 1, flags, ids, query, dim, 0.0F};
+  auto slot = memory.value()->RequestSlot(0, 0);
+  auto encoded = EncodeDistanceBatchRequest(
+      seq, std::span<const DistanceBatchRequestTaskInput>(&task, 1), slot);
+  if (!encoded.ok()) return encoded.status();
+  *memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0)) =
+      seq;
+  auto progressed =
+      server.value()->PollAndProcessRequestSlot(0, metric, visibility);
+  return progressed.ok() ? Status::Ok() : progressed.status();
+}
+
+} // namespace
+
+// 场景: L2 + dot-norm 标志，4 个 ID 走向量化批量路径
+TEST(ReferenceRuntimeRpcRuntime, AppendedL2DotNormBatch4) {
+  const std::array<node_id_t, 4> ids{10, 11, 12, 13};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  UB_REQUIRE_TRUE(RunDistanceRequestNoAssert(
+                      Metric::kL2, ids, query, 2,
+                      kBatchHasQueryVector | kBatchUseDotNorm, 21, 900)
+                      .ok());
+}
+
+// 场景: L2 无 dot-norm，3 个 ID 走尾部循环
+TEST(ReferenceRuntimeRpcRuntime, AppendedL2PlainThreeIds) {
+  const std::array<node_id_t, 3> ids{10, 11, 12};
+  const std::array<float, 2> query{0.5F, 1.5F};
+  UB_REQUIRE_TRUE(RunDistanceRequestNoAssert(Metric::kL2, ids, query, 2,
+                                             kBatchHasQueryVector, 22, 901)
+                      .ok());
+}
+
+// 场景: 内积度量，4 个 ID 走通用批量路径
+TEST(ReferenceRuntimeRpcRuntime, AppendedInnerProductBatch4) {
+  const std::array<node_id_t, 4> ids{10, 11, 12, 13};
+  const std::array<float, 2> query{2.0F, 0.5F};
+  UB_REQUIRE_TRUE(RunDistanceRequestNoAssert(Metric::kInnerProduct, ids, query,
+                                             2, kBatchHasQueryVector, 23, 902)
+                      .ok());
+}
+
+// 场景: 内积度量单个 ID
+TEST(ReferenceRuntimeRpcRuntime, AppendedInnerProductSingleId) {
+  const std::array<node_id_t, 1> ids{13};
+  const std::array<float, 2> query{1.0F, 0.0F};
+  UB_REQUIRE_TRUE(RunDistanceRequestNoAssert(Metric::kInnerProduct, ids, query,
+                                             2, kBatchHasQueryVector, 24, 903)
+                      .ok());
+}
+
+// 场景: 结果槽完整发送状态机（Ready -> InFlight -> Free）
+TEST(ReferenceRuntimeRpcRuntime, AppendedResultSlotLifecycle) {
+  RpcMailboxConfig config{2, 1, 2, 1024, 1024, 2};
+  auto memory = RpcMailboxMemory::Create(config);
+  auto shard = MakeShard();
+  UB_REQUIRE_TRUE(memory.ok());
+  UB_REQUIRE_TRUE(shard.ok());
+  const std::array<std::uint32_t, 2> owners{0, kNoCommunicationOwner};
+  const std::array<std::uint32_t, 2> shard_to_rank{0, 1};
+  auto server = RpcServerRuntime::Create(*memory.value(), 1, 8, 1,
+                                         shard_to_rank, owners, 8, 2, true,
+                                         &shard.value());
+  UB_REQUIRE_TRUE(server.ok());
+  HostVisibility visibility;
+  const std::array<node_id_t, 2> ids{10, 12};
+  const std::array<float, 2> query{1.0F, 1.0F};
+  const DistanceBatchRequestTaskInput task{
+      910, 1, 1, kBatchHasQueryVector, ids, query, 2, 0.0F};
+  auto slot = memory.value()->RequestSlot(0, 0);
+  UB_REQUIRE_TRUE(EncodeDistanceBatchRequest(
+                      31, std::span<const DistanceBatchRequestTaskInput>(&task,
+                                                                        1),
+                      slot)
+                      .ok());
+  *memory.value()->NotifyAddress(memory.value()->RequestNotifyOffset(0, 0)) =
+      31;
+  auto progressed =
+      server.value()->PollAndProcessRequestSlot(0, Metric::kL2, visibility);
+  UB_REQUIRE_TRUE(progressed.ok() && progressed.value());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}), ResultSlotState::kReady);
+  UB_REQUIRE_TRUE(server.value()->MarkResultPosted({0, 0}, 31).ok());
+  UB_REQUIRE_EQ(server.value()->result_state({0, 0}),
+                ResultSlotState::kInFlight);
+  UB_REQUIRE_TRUE(server.value()->CompleteResultSend({0, 0}, 31).ok());
+}
+
+// 场景: 4 个 ID 且 flag 同时带 dot-norm，内积度量组合
+TEST(ReferenceRuntimeRpcRuntime, AppendedInnerProductWithDotNormFlag) {
+  const std::array<node_id_t, 4> ids{10, 11, 12, 13};
+  const std::array<float, 2> query{0.0F, 2.0F};
+  UB_REQUIRE_TRUE(RunDistanceRequestNoAssert(
+                      Metric::kInnerProduct, ids, query, 2,
+                      kBatchHasQueryVector | kBatchUseDotNorm, 25, 904)
+                      .ok());
+}

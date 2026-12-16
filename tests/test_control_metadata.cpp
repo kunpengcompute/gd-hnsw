@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
 #include "hnsw_urma/control/mpi_control.hpp"
@@ -121,3 +133,55 @@ TEST(ReferenceFormatControlMetadata,
 }
 
 } // namespace hnsw_urma
+using namespace hnsw_urma;
+  //
+// ===================== appended mpi control cases =====================
+// 场景: 规范配置写入、编码与哈希
+// 预期: 均可成功
+TEST(ReferenceControlMetadata, AppendedCanonicalConfigEncodes) {
+  CanonicalConfig config;
+  UB_REQUIRE_TRUE(config.Set("key.one", "value-one").ok());
+  UB_REQUIRE_TRUE(config.Set("key.two", "value-two").ok());
+  auto encoded = config.Encode();
+  UB_REQUIRE_TRUE(encoded.ok());
+  EXPECT_FALSE(encoded.value().empty());
+  (void)config.Hash();
+}
+
+// 场景: 单 rank 回退下的屏障 / 线程检查 / 分片校验
+// 预期: 合法输入成功，非法分片数被拒绝
+TEST(ReferenceControlMetadata, AppendedMpiControlLifecycle) {
+  int argc = 1;
+  char program[] = "ut-mpi";
+  char *argv[] = {program, nullptr}; char **argv_ptr = argv;
+  auto mpi = MpiControl::Initialize(&argc, &argv_ptr);
+  UB_REQUIRE_TRUE(mpi.ok());
+  UB_REQUIRE_EQ(mpi.value()->world_size(), 1);
+  UB_REQUIRE_TRUE(mpi.value()->Barrier().ok());
+  // CheckControlThread is private; covered indirectly.
+  UB_REQUIRE_TRUE(mpi.value()->ValidateShardWorld(1).ok());
+  EXPECT_FALSE(mpi.value()->ValidateShardWorld(0).ok());
+  EXPECT_FALSE(mpi.value()->ValidateShardWorld(2).ok());
+}
+
+// 场景: ConvergeStatus 在单 rank 下合并本地状态
+// 预期: 成功本地状态成功；失败本地状态保留错误码
+TEST(ReferenceControlMetadata, AppendedMpiConvergeStatus) {
+  int argc = 1;
+  char program[] = "ut-mpi";
+  char *argv[] = {program, nullptr}; char **argv_ptr = argv;
+  auto mpi = MpiControl::Initialize(&argc, &argv_ptr);
+  UB_REQUIRE_TRUE(mpi.ok());
+  UB_REQUIRE_TRUE(mpi.value()->ConvergeStatus(Status::Ok(), "stage-ok").ok());
+  auto failed = mpi.value()->ConvergeStatus(
+      Status(StatusCode::kInternalError, "boom"), "stage-fail");
+  EXPECT_FALSE(failed.ok());
+}
+
+// 场景: 编译期 MPI 能力查询
+// 预期: 可调用且结果稳定
+TEST(ReferenceControlMetadata, AppendedMpiSupportCompiledQuery) {
+  const bool first = MpiSupportCompiled();
+  const bool second = MpiSupportCompiled();
+  EXPECT_EQ(first, second);
+}
