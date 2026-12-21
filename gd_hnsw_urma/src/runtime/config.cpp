@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/runtime/config.hpp"
 #include "hnsw_urma/core/page_aligned_buffer.hpp"
 #include "hnsw_urma/runtime/rpc/distance_oracle.hpp"
@@ -334,6 +346,8 @@ ParseBenchmarkCommand(std::span<const std::string_view> arguments) {
       status = AssignU32(value, option, config.topk);
     } else if (option == "--ef-search") {
       status = AssignAutoU32(value, option, config.ef_search);
+    } else if (option == "--max-ef-search") {
+      status = AssignU32(value, option, config.max_ef_search);
     } else if (option == "--expand-batch") {
       status = AssignU32(value, option, config.expand_batch);
     } else if (option == "--distance-policy") {
@@ -487,6 +501,15 @@ ParseBenchmarkCommand(std::span<const std::string_view> arguments) {
   }
   if (config.expand_batch > 64) {
     return Status(StatusCode::kOutOfRange, "--expand-batch must be in [1,64]");
+  }
+  if (config.max_ef_search == 0) {
+    return Status(StatusCode::kInvalidArgument,
+                  "--max-ef-search must be at least one");
+  }
+  if (!config.ef_search.automatic &&
+      config.ef_search.value > config.max_ef_search) {
+    return Status(StatusCode::kInvalidArgument,
+                  "--ef-search must not exceed --max-ef-search");
   }
   if (!IsPowerOfTwo(config.request_ring_depth)) {
     return Status(StatusCode::kInvalidArgument,
@@ -815,9 +838,17 @@ Result<EffectiveRuntimeConfig> ResolveRuntimeConfig(
   if (!registered_result_bytes.ok())
     return registered_result_bytes.status();
   effective.registered_read_result_bytes = registered_result_bytes.value();
-  urma.request_jfs_depth = Resolve(
-      config.request_jfs_depth,
-      std::max(8U, config.request_ring_depth * std::max(1U, world_size - 1U)));
+  if (config.request_jfs_depth.automatic) {
+    auto automatic_request_jfs = CheckedMultiply<std::uint32_t>(
+        config.request_ring_depth, std::max(1U, world_size - 1U));
+    if (!automatic_request_jfs.ok()) {
+      return Status(StatusCode::kOutOfRange,
+                    "automatic request JFS depth overflows uint32");
+    }
+    urma.request_jfs_depth = std::max(8U, automatic_request_jfs.value());
+  } else {
+    urma.request_jfs_depth = config.request_jfs_depth.value;
+  }
   urma.response_jfs_depth =
       Resolve(config.response_jfs_depth, std::max(8U, automatic_response_jfs));
   urma.request_jfs_per_rpc_lane = config.request_jfs_per_rpc_lane;
@@ -1113,6 +1144,7 @@ BuildCanonicalRuntimeConfig(const RuntimeConfig &requested,
            {"rpc_submit_depth",
             std::to_string(effective.queues.depths.rpc_submit)},
            {"max_active_queries", std::to_string(requested.max_active_queries)},
+           {"max_ef_search", std::to_string(requested.max_ef_search)},
            {"visited_capacity", std::to_string(effective.visited_capacity)},
            {"urma_device", requested.urma_device},
            {"urma_device_map", UrmaDeviceMapText(requested.urma_device_map)},
@@ -1278,6 +1310,7 @@ Threads and admission:
   --read-progress-threads auto|N
   --rpc-progress-threads auto|N
   --max-active-queries-per-rank N  Default: 16
+  --max-ef-search N               Default: 32768; per-request ef ceiling
   --visited-capacity auto|N       N must be a power of two
   --queue-memory-budget-bytes N   Default: 1073741824
   --registered-rpc-memory-budget-bytes N

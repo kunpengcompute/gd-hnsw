@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/compute/dataset.hpp"
 
 #include <array>
@@ -10,9 +22,12 @@
 namespace hnsw_urma {
 
 std::span<const float> FloatDataset::Row(std::uint64_t row) const noexcept {
-  if (row >= rows || dim == 0 || values_ == nullptr) {
+  if (row >= rows || dim == 0 || values_ == nullptr ||
+      row >= values_->size() / dim) {
     return {};
   }
+  // Bound the row by the backing storage before multiplying: rows and dim
+  // remain publicly mutable, so the declared shape alone is not sufficient.
   const auto begin = static_cast<std::size_t>(row) * dim;
   return std::span<const float>(*values_).subspan(begin, dim);
 }

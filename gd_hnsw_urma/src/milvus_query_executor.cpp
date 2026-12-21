@@ -1,7 +1,20 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/milvus_query_executor.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <ctime>
 #include <new>
 #include <thread>
 #include <variant>
@@ -17,6 +30,10 @@ void MilvusQueryExecutor::Completion::Finish(Status error, SearchResult value) {
   result = std::move(value);
   done = true;
   ready.notify_one();
+}
+
+namespace {
+constexpr long IdleTime = 1000;
 }
 
 Result<std::unique_ptr<MilvusQueryExecutor>> MilvusQueryExecutor::Create(
@@ -64,6 +81,16 @@ MilvusQueryExecutor::Submit(std::span<const float> queries, std::uint32_t nq,
                             std::uint32_t topk, std::uint32_t ef,
                             Clock::time_point request_deadline) {
   // Request boundary. Internal tasks receive validated geometry and values.
+  // ef is caller-supplied and sizes this request's scratch: MinimaxHeap
+  // entries plus the ef-derived visited table. Without an absolute ceiling a
+  // single request could ask for multi-GiB allocations per active slot and
+  // exhaust the node; the overflow check further down only rejects what no
+  // longer fits in a uint32. Reject out of range instead of trying to
+  // allocate and recovering from bad_alloc.
+  if (ef > config_.max_ef_search) {
+    return Status(StatusCode::kInvalidArgument,
+                  "UB query ef exceeds the configured max_ef_search ceiling");
+  }
   if (nq == 0 || nq > 4096 || queries.size() != std::size_t(nq) * meta_->dim ||
       topk == 0 || ef < topk ||
       !std::all_of(queries.begin(), queries.end(),
@@ -309,28 +336,37 @@ Status MilvusQueryExecutor::Control(std::stop_token stop) {
         slot.storage = std::move(created).value();
         slot.completion = pending.completion;
         slot.deadline_expired = false;
-        auto bound = slot.storage->BindOwner(cursor);
-        if (!bound.ok())
-          return bound;
-        if (config_.profile) {
-          slot.submitted_at = pending.deadline - pending.params.query_timeout;
-          slot.admitted_at = Clock::now();
-        }
-        // Initialize all slot state before publishing to the fixed owner.
-        slot.task.store(slot.storage.get(), std::memory_order_release);
-        auto admitted = queues_->PublishAdmission(cursor, key.value());
-        if (!admitted.ok()) {
+        const auto rollback = [&] {
           slot.task.store(nullptr, std::memory_order_release);
           slot.storage.reset();
           slot.completion.reset();
           (void)pool_->Release(key.value());
+        };
+        auto bound = slot.storage->BindOwner(cursor);
+        if (!bound.ok()) {
+          rollback();
+          return bound;
+        }
+        if (config_.profile) {
+          slot.submitted_at = pending.deadline - pending.params.query_timeout;
+          slot.admitted_at = Clock::now();
+        }
+        // Reserve the deadline before the worker can observe the task. Any
+        // failure up to publication can then roll back without a live reader.
+        auto scheduled = deadlines_->Schedule({key.value(), pending.deadline});
+        if (!scheduled.ok()) {
+          rollback();
+          return scheduled;
+        }
+        slot.task.store(slot.storage.get(), std::memory_order_release);
+        auto admitted = queues_->PublishAdmission(cursor, key.value());
+        if (!admitted.ok()) {
+          (void)deadlines_->Cancel(key.value());
+          rollback();
           if (admitted.code() != StatusCode::kResourceExhausted)
             return admitted;
           break;
         }
-        auto scheduled = deadlines_->Schedule({key.value(), pending.deadline});
-        if (!scheduled.ok())
-          return scheduled;
         cursor = (cursor + 1) % effective_.search_workers;
         pending_.pop_front();
         ++active;
@@ -381,8 +417,11 @@ Status MilvusQueryExecutor::Search(std::stop_token stop, std::uint32_t worker) {
       drain_->PublishLane(context_.ready_producer_count + worker, snapshot);
     }
     auto input = queues_->PopSearchInput(worker, Clock::now());
-    if (!input)
+    if (!input) {
+      const timespec ts{0, IdleTime};
+      (void)::nanosleep(&ts, nullptr);
       continue;
+    }
     if (std::holds_alternative<RpcReclaimHandle>(*input)) {
       auto status =
           rpc_->HandleReclaim(worker, std::get<RpcReclaimHandle>(*input));
@@ -403,6 +442,12 @@ Status MilvusQueryExecutor::Search(std::stop_token stop, std::uint32_t worker) {
       return Status(StatusCode::kProtocolError, "stale UB runnable handle");
     }
     const auto step = task->Step();
+    if (task->requires_runtime_abort()) {
+      // A failed publication/rollback can leave READ callbacks holding task
+      // state. Stop the thread group and retain its slot instead of sending
+      // Done, which would let Control destroy the task before Progress stops.
+      return task->status();
+    }
     if (step == SearchStepResult::kCompleted ||
         step == SearchStepResult::kFailed) {
       auto done =

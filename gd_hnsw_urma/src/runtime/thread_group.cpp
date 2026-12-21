@@ -1,8 +1,21 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/runtime/thread_group.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <exception>
 #include <new>
 #include <utility>
 
@@ -153,6 +166,8 @@ void RuntimeThreadGroup::Launch(std::string name, std::uint32_t worker_id,
                                 std::uint32_t cpu, RuntimeLoop loop) {
   threads_.emplace_back([this, name = std::move(name), worker_id, cpu,
                          loop = std::move(loop)](std::stop_token) mutable {
+    std::string thread_name = name + std::to_string(worker_id);
+    (void)pthread_setname_np(pthread_self(), thread_name.substr(0, 15).c_str());
     if (bind_mode_ == CpuBindMode::kAuto) {
       const auto binding = BindCurrentThread(cpu);
       if (!binding.ok()) {
@@ -169,7 +184,17 @@ void RuntimeThreadGroup::Launch(std::string name, std::uint32_t worker_id,
                 name.c_str(), worker_id, cpu, binding.ToString().c_str());
       }
     }
-    auto result = loop(stop_.get_token(), worker_id);
+    Status result;
+    try {
+      result = loop(stop_.get_token(), worker_id);
+    } catch (const std::exception &error) {
+      result = Status(StatusCode::kInternalError,
+                      "runtime callback threw an exception")
+                   .AddContext("exception", error.what());
+    } catch (...) {
+      result = Status(StatusCode::kInternalError,
+                      "runtime callback threw a non-standard exception");
+    }
     if (!result.ok()) {
       RecordFailure(std::move(result), name, worker_id);
     }

@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/protocol/distance_batch_wire.hpp"
 
 #include <cstring>
@@ -384,6 +396,11 @@ DistanceBatchResponseWriter::Create(std::uint64_t batch_sequence,
   auto payload = PayloadStart<DistanceBatchResponseTask>(task_count);
   if (!payload.ok())
     return payload.status();
+  if (payload.value() > std::numeric_limits<std::uint32_t>::max()) {
+    return Status(
+        StatusCode::kOutOfRange,
+        "distance response descriptor table exceeds wire offset range");
+  }
   if (payload.value() > output.size()) {
     return Status(StatusCode::kResourceExhausted,
                   "distance response descriptor table does not fit");

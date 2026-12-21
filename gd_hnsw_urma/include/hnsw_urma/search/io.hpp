@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #pragma once
 
 #include <chrono>
@@ -142,10 +154,15 @@ public:
     return Status(StatusCode::kInvalidArgument,
                   "graph reader does not support prepared waits");
   }
+  // A failed publication must leave the phase unpublished and cancellable.
+  // Backends must complete all fallible validation before exposing batches
+  // to Progress; an already published phase must not be rolled back.
   virtual Status PublishPrepared(GraphTicket) {
     return Status(StatusCode::kInvalidArgument,
                   "graph reader does not support prepared publication");
   }
+  // Success releases an unpublished phase and all of its reservations.
+  // Reject cancellation if any published work can still reference it.
   virtual Status CancelPrepared(GraphTicket) {
     return Status(StatusCode::kInvalidArgument,
                   "graph reader does not support prepared cancellation");

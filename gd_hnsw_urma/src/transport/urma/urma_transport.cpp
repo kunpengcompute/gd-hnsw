@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/transport/urma/urma_transport.hpp"
 
 #include <algorithm>
@@ -442,6 +454,11 @@ UmdkResourceBackend::ExportDescriptor(UrmaResourceHandle handle) const {
 
 Result<UrmaResourceHandle>
 UmdkResourceBackend::Create(const UrmaResourceRequest &request) {
+  if ((request.kind == UrmaResourceKind::kImportedSegment ||
+       request.kind == UrmaResourceKind::kImportedEndpoint) &&
+      request.token > std::numeric_limits<std::uint32_t>::max()) {
+    return Status(StatusCode::kOutOfRange, "remote URMA token exceeds uint32");
+  }
   if (request.kind != UrmaResourceKind::kContext && impl_->context == nullptr) {
     return Status(StatusCode::kInvalidArgument,
                   "UMDK context must be created first");

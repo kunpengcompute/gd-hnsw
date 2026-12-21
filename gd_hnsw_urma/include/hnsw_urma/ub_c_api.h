@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 // Minimal C ABI surface exposed by the hnsw_urma runtime for Milvus (Go/CGO).
 // Keep this header C-compatible: no C++ constructs, no STL in signatures.
 #ifndef HNSW_URMA_UB_C_API_H_
@@ -47,8 +59,8 @@ typedef struct UbConfig {
   const char *
       cpu_layout; // NULL="contiguous"; "contiguous"|"llc-isolated"|"llc-spread"
   const char *progress_mode; // NULL="busy"; "busy"|"adaptive"
-  const uint32_t
-      *allowed_cpus; // explicit CPU list; allowed_cpu_count==0 = not set
+  // A zero count leaves the CPU list unset. A positive count requires a list.
+  const uint32_t *allowed_cpus;
   uint32_t allowed_cpu_count;
   uint32_t max_active_queries;                 // 0 = built-in default (16)
   uint32_t read_jfs_depth;                     // 0 = auto

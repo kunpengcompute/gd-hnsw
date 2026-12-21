@@ -1,6 +1,19 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/core/log.hpp"
 #include "hnsw_urma/milvus_ub_runtime_impl.hpp"
 #include <array>
+#include <ctime>
 #include <numeric>
 #include <thread>
 
@@ -17,6 +30,7 @@ std::uint64_t RpcActivity(const RpcTransportProfile &p) {
          p.response_batches_received + p.result_slot_hits +
          p.response_scan_hits;
 }
+constexpr long IdleTime = 1000;
 #endif
 } // namespace
 
@@ -484,12 +498,16 @@ Status MilvusUbRuntime::EnableDistributedSearchLocked(
         }
         next_report = now + std::chrono::seconds(1);
       }
-      if (s->requested.read_progress_mode == ProgressMode::kAdaptive &&
-          publisher.pending(lane) == 0 &&
+      if (publisher.pending(lane) == 0 &&
           now - last >=
               std::chrono::microseconds(s->effective.read_progress_spin_us)) {
-        (void)read.adaptive_ready().WaitUntil(
-            stop, now + std::chrono::microseconds(100));
+        if (s->requested.read_progress_mode == ProgressMode::kAdaptive) {
+          (void)read.adaptive_ready().WaitUntil(
+              stop, now + std::chrono::microseconds(100));
+        } else {
+          const timespec ts{0, IdleTime};
+          (void)::nanosleep(&ts, nullptr);
+        }
       }
     }
     return Status::Ok();
@@ -547,14 +565,18 @@ Status MilvusUbRuntime::EnableDistributedSearchLocked(
         }
         next_report = now + std::chrono::seconds(1);
       }
-      if (s->requested.rpc_progress_mode == ProgressMode::kAdaptive &&
-          publisher.pending(producer) == 0 && s->clients[owner]->drained() &&
+      if (publisher.pending(producer) == 0 && s->clients[owner]->drained() &&
           now - last >=
               std::chrono::microseconds(s->effective.rpc_progress_spin_us)) {
-        auto &ready = s->rpc->submissions().ready(owner);
-        if (!ready.TryConsume() &&
-            !s->server->result_ready(owner).TryConsume()) {
-          (void)ready.WaitUntil(stop, now + std::chrono::microseconds(100));
+        if (s->requested.rpc_progress_mode == ProgressMode::kAdaptive) {
+          auto &ready = s->rpc->submissions().ready(owner);
+          if (!ready.TryConsume() &&
+              !s->server->result_ready(owner).TryConsume()) {
+            (void)ready.WaitUntil(stop, now + std::chrono::microseconds(100));
+          }
+        } else {
+          const timespec ts{0, IdleTime};
+          (void)::nanosleep(&ts, nullptr);
         }
       }
     }

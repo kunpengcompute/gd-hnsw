@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/search/local_io.hpp"
 
 #include <algorithm>
@@ -117,6 +129,13 @@ Result<LocalDistanceOracle> LocalDistanceOracle::Create(
   if (shards.size() != shard_map.ranges().size()) {
     return Status(StatusCode::kInvalidArgument,
                   "local distance oracle needs every shard view");
+  }
+  for (std::size_t index = 0; index < shards.size(); ++index) {
+    if (shards[index] == nullptr ||
+        shards[index]->range() != shard_map.ranges()[index]) {
+      return Status(StatusCode::kInvalidArgument,
+                    "local distance shard views must match the shard map");
+    }
   }
   try {
     LocalDistanceOracle oracle;

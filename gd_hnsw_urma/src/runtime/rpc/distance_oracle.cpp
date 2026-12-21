@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * gd-hnsw is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2. You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE. See the
+ * Mulan PSL v2 for more details.
+ */
+
 #include "hnsw_urma/runtime/rpc/distance_oracle.hpp"
 #include "hnsw_urma/core/checked_math.hpp"
 #include "hnsw_urma/core/log.hpp"
@@ -267,6 +279,7 @@ Result<RpcDistanceOracle::Operation *> RpcDistanceOracle::PrepareOperation(
   operation.consumed = false;
   operation.reclaim_received = false;
   operation.reclaim_required = false;
+  operation.reclaim_published = false;
   operation.exception_observed = false;
   operation.audit_position = UINT32_MAX;
   operation.query_lease = lease;
@@ -599,6 +612,12 @@ Status RpcDistanceOracle::OnRpcTaskTerminal(std::uint32_t owner,
     if (!operation.reclaim_required)
       return Status(StatusCode::kProtocolError,
                     "duplicate RPC terminal callback");
+    // A timed-out operation whose response was in flight may still arrive
+    // after the audit already published the reclaim. Drop the late republish
+    // so the owning Search worker observes the reclaim exactly once.
+    if (operation.reclaim_published)
+      return Status::Ok();
+    operation.reclaim_published = true;
     const RpcReclaimHandle reclaim{operation.search_worker, task.operation_slot,
                                    task.ticket};
     return events_->PublishRpcReclaim(ready_lane_base_ + owner, reclaim);
