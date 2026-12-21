@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +19,7 @@
 #include <span>
 
 #include "hnsw_urma/protocol/distance_batch_wire.hpp"
+#include "test_framework.hpp"
 
 namespace hnsw_urma {
 namespace {

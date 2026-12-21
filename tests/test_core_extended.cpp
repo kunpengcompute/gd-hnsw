@@ -10,6 +10,17 @@
  * Mulan PSL v2 for more details.
  */
 
+#include <gtest/gtest.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <thread>
+#include <vector>
+
 #include "hnsw_urma/compute/distance.hpp"
 #include "hnsw_urma/core/checked_math.hpp"
 #include "hnsw_urma/core/query_key.hpp"
@@ -17,15 +28,6 @@
 #include "hnsw_urma/core/status.hpp"
 #include "hnsw_urma/runtime/thread_group.hpp"
 #include "hnsw_urma/transport/transport.hpp"
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <gtest/gtest.h>
-#include <limits>
-#include <thread>
-#include <vector>
 using namespace hnsw_urma;
 
 TEST(CoreExtended, CheckedArithmeticBoundaries) {

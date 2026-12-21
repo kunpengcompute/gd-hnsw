@@ -12,11 +12,10 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 
 #include "hnsw_urma/core/shard_map.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::NodeLocation;
 using hnsw_urma::ShardMap;

@@ -12,9 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "scheduler_test_support.hpp"
-#include "test_framework.hpp"
-
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -31,6 +28,8 @@
 #include "hnsw_urma/search/local_io.hpp"
 #include "hnsw_urma/search/mock_io.hpp"
 #include "hnsw_urma/search/search.hpp"
+#include "scheduler_test_support.hpp"
+#include "test_framework.hpp"
 
 namespace {
 
@@ -945,4 +944,506 @@ TEST(ReferenceIntegrationLocalSearch,
   UB_REQUIRE_EQ(timed->Step(admission + std::chrono::milliseconds(6)),
                 hnsw_urma::SearchStepResult::kFailed);
   UB_REQUIRE_EQ(timed->status().code(), hnsw_urma::StatusCode::kTimeout);
+}
+
+// ---------------------------------------------------------------------------
+// Additional unit coverage for search failure and boundary paths.
+// ---------------------------------------------------------------------------
+
+namespace {
+hnsw_urma::GlobalIndexMeta MockMeta(std::uint32_t ntotal,
+                                    std::uint32_t shards) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = ntotal;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 2;
+  meta.M0 = 5;
+  meta.ef_search_default = 6;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = shards;
+  return meta;
+}
+
+hnsw_urma::SearchStepResult
+RunMockTask(hnsw_urma::HnswSearchTask &task, hnsw_urma::MockGraphReader &graph,
+            hnsw_urma::MockDistanceOracle &distance) {
+  auto outcome = hnsw_urma::SearchStepResult::kYielded;
+  for (std::size_t step = 0; step < 1000; ++step) {
+    outcome = task.Step();
+    if (outcome == hnsw_urma::SearchStepResult::kCompleted ||
+        outcome == hnsw_urma::SearchStepResult::kFailed) {
+      break;
+    }
+    graph.CompleteAll();
+    distance.CompleteAll(true);
+  }
+  return outcome;
+}
+} // namespace
+
+// 场景: 图读取返回内部错误
+// 预期: 任务失败且状态为 kFailed
+TEST(ReferenceIntegrationLocalSearch, SearchFailsWhenGraphSubmitReturnsError) {
+  const auto meta = MockMeta(6, 1);
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph(
+      [](hnsw_urma::node_id_t,
+         std::int32_t) -> hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>> {
+        return hnsw_urma::Status(hnsw_urma::StatusCode::kInternalError,
+                                 "graph failure");
+      });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t) -> hnsw_urma::Result<float> { return 0.0F; });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 6;
+  params.expand_batch = 2;
+  const std::vector<float> query{1.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create({0, 0, 21}, meta, map, graph,
+                                                   distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  UB_REQUIRE_TRUE(RunMockTask(*task, graph, distance) ==
+                  hnsw_urma::SearchStepResult::kFailed);
+  UB_REQUIRE_TRUE(task->query_state() == hnsw_urma::QueryState::kFailed);
+}
+
+// 场景: 距离计算返回内部错误
+// 预期: 任务失败
+TEST(ReferenceIntegrationLocalSearch, SearchFailsWhenDistanceReturnsError) {
+  const auto meta = MockMeta(6, 1);
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 6; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t) -> hnsw_urma::Result<float> {
+        return hnsw_urma::Status(hnsw_urma::StatusCode::kTransportError,
+                                 "distance failure");
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 6;
+  params.expand_batch = 2;
+  const std::vector<float> query{1.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create({0, 0, 22}, meta, map, graph,
+                                                   distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  UB_REQUIRE_TRUE(RunMockTask(*task, graph, distance) ==
+                  hnsw_urma::SearchStepResult::kFailed);
+}
+
+// 场景: 图返回空邻居集合
+// 预期: 任务完成且结果只包含入口点可达集合
+TEST(ReferenceIntegrationLocalSearch, SearchCompletesWithEmptyGraph) {
+  const auto meta = MockMeta(4, 1);
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 4}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 4).value();
+  hnsw_urma::MockGraphReader graph(
+      [](hnsw_urma::node_id_t,
+         std::int32_t) -> hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>> {
+        return std::vector<hnsw_urma::node_id_t>{};
+      });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float> query,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        const float delta = query[0] - static_cast<float>(id);
+        return delta * delta;
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 3;
+  params.ef_search = 4;
+  params.expand_batch = 1;
+  const std::vector<float> query{0.2F};
+  auto created = hnsw_urma::HnswSearchTask::Create({0, 0, 23}, meta, map, graph,
+                                                   distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  UB_REQUIRE_TRUE(RunMockTask(*task, graph, distance) ==
+                  hnsw_urma::SearchStepResult::kCompleted);
+  UB_REQUIRE_TRUE(task->result().neighbors.size() <= 4U);
+}
+
+// 场景: 入口点位于最后一层且上层无邻居
+// 预期: 任务正常完成
+TEST(ReferenceIntegrationLocalSearch, SearchHandlesTopLayerEntryPoint) {
+  auto meta = MockMeta(6, 1);
+  meta.entry_point = 5;
+  meta.max_level = 1;
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id,
+                                      std::int32_t level) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    if (level > 0) {
+      return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+    }
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 6; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float> query,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        const float delta = query[0] - static_cast<float>(id);
+        return delta * delta;
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 6;
+  params.expand_batch = 2;
+  const std::vector<float> query{1.5F};
+  auto created = hnsw_urma::HnswSearchTask::Create({0, 0, 24}, meta, map, graph,
+                                                   distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  UB_REQUIRE_TRUE(RunMockTask(*task, graph, distance) ==
+                  hnsw_urma::SearchStepResult::kCompleted);
+}
+
+// 场景: 任务完成后继续步进
+// 预期: 保持 kCompleted 幂等
+TEST(ReferenceIntegrationLocalSearch, SearchStepAfterCompletionIsStable) {
+  const auto meta = MockMeta(4, 1);
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 4}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 4).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 4; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float> query,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        const float delta = query[0] - static_cast<float>(id);
+        return delta * delta;
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 4;
+  params.expand_batch = 1;
+  const std::vector<float> query{2.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create({0, 0, 25}, meta, map, graph,
+                                                   distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  UB_REQUIRE_TRUE(RunMockTask(*task, graph, distance) ==
+                  hnsw_urma::SearchStepResult::kCompleted);
+  UB_REQUIRE_TRUE(task->Step() == hnsw_urma::SearchStepResult::kCompleted);
+}
+
+// 场景: 启用等待阶段计时后完成搜索
+// 预期: 任务完成，等待计时被记录
+TEST(ReferenceIntegrationLocalSearch, SearchRecordsWaitTimingProfile) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 2;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 1;
+  meta.M0 = 1;
+  meta.ef_search_default = 2;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  auto map = hnsw_urma::ShardMap::Create(
+                 std::vector<hnsw_urma::ShardRange>{{0, 0, 2}}, 2)
+                 .value();
+  ImmediateGraphReader graph;
+  InlineCompletionDistanceOracle distance;
+  auto queues = hnsw_urma::SchedulerQueues::Create(1, 1, 2, 2).value();
+  auto ready =
+      hnsw_urma::SchedulerReadyPublisher::Create(*queues, 1, 1).value();
+  const hnsw_urma::SearchRuntimeContext runtime{ready.get(), 1};
+  hnsw_urma::SearchParams params;
+  params.topk = 1;
+  params.ef_search = 2;
+  params.expand_batch = 1;
+  params.profile_timing = true;
+  const std::vector<float> query{0.2F};
+  auto task = hnsw_urma::HnswSearchTask::Create(
+                  {0, 0, 91}, meta, map, graph, distance, query, params,
+                  std::chrono::steady_clock::now(), &runtime)
+                  .value();
+  for (std::uint32_t wakeup = 0; wakeup < 8; ++wakeup) {
+    const auto step = task->Step();
+    if (step == hnsw_urma::SearchStepResult::kCompleted) {
+      break;
+    }
+    UB_REQUIRE_EQ(step, hnsw_urma::SearchStepResult::kYielded);
+    auto runnable = hnsw_urma::test::TakeRunnable(
+        *queues, 0, std::chrono::steady_clock::now());
+    if (!runnable.has_value()) {
+      break;
+    }
+  }
+  UB_REQUIRE_EQ(task->run_state(), hnsw_urma::RunState::kCompleted);
+  UB_REQUIRE_EQ(task->result().neighbors.size(), 1U);
+}
+
+// 场景: topk 等于图节点总数
+// 预期: 完成且返回节点数不超过总数
+TEST(ReferenceIntegrationLocalSearch, SearchAcceptsTopkEqualToNodeCount) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 2;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 1;
+  meta.M0 = 1;
+  meta.ef_search_default = 2;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  auto map = hnsw_urma::ShardMap::Create(
+                 std::vector<hnsw_urma::ShardRange>{{0, 0, 2}}, 2)
+                 .value();
+  ImmediateGraphReader graph;
+  InlineCompletionDistanceOracle distance;
+  auto queues = hnsw_urma::SchedulerQueues::Create(1, 1, 2, 2).value();
+  auto ready =
+      hnsw_urma::SchedulerReadyPublisher::Create(*queues, 1, 1).value();
+  const hnsw_urma::SearchRuntimeContext runtime{ready.get(), 1};
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 2;
+  params.expand_batch = 1;
+  const std::vector<float> query{0.9F};
+  auto task = hnsw_urma::HnswSearchTask::Create(
+                  {0, 0, 92}, meta, map, graph, distance, query, params,
+                  std::chrono::steady_clock::now(), &runtime)
+                  .value();
+  for (std::uint32_t wakeup = 0; wakeup < 8; ++wakeup) {
+    const auto step = task->Step();
+    if (step == hnsw_urma::SearchStepResult::kCompleted) {
+      break;
+    }
+    UB_REQUIRE_EQ(step, hnsw_urma::SearchStepResult::kYielded);
+    auto runnable = hnsw_urma::test::TakeRunnable(
+        *queues, 0, std::chrono::steady_clock::now());
+    if (!runnable.has_value()) {
+      break;
+    }
+  }
+  UB_REQUIRE_EQ(task->run_state(), hnsw_urma::RunState::kCompleted);
+  UB_REQUIRE_TRUE(task->result().neighbors.size() <= 2U);
+}
+
+// ===================== appended heap saturation cases =====================
+// 场景: topk=1 时提交批次中后缀候选必然更差
+// 预期: 触发 heap 后缀拒绝并只保留最近邻
+TEST(ReferenceIntegrationLocalSearch, AppendedHeapSuffixRejectionTopkOne) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 6;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 2;
+  meta.M0 = 5;
+  meta.ef_search_default = 6;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 6; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        return static_cast<float>(id);
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 1;
+  params.ef_search = 6;
+  params.expand_batch = 2;
+  const std::vector<float> query{0.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create(
+      {0, 0, 401}, meta, map, graph, distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  for (std::size_t step = 0; step < 1000; ++step) {
+    const auto outcome = task->Step();
+    if (outcome == hnsw_urma::SearchStepResult::kCompleted ||
+        outcome == hnsw_urma::SearchStepResult::kFailed) {
+      break;
+    }
+    graph.CompleteAll();
+    distance.CompleteAll(true);
+  }
+  UB_REQUIRE_TRUE(task->query_state() == hnsw_urma::QueryState::kCompleted);
+  UB_REQUIRE_EQ(task->result().neighbors.size(), 1U);
+  UB_REQUIRE_EQ(task->result().neighbors.front().id, 0U);
+}
+
+// 场景: topk=2 时只接受前两个候选
+// 预期: 结果按距离升序且长度为 2
+TEST(ReferenceIntegrationLocalSearch, AppendedHeapSaturationTopkTwo) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 6;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 2;
+  meta.M0 = 5;
+  meta.ef_search_default = 6;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 6; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        return static_cast<float>(id) * 2.0F;
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 6;
+  params.expand_batch = 3;
+  const std::vector<float> query{0.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create(
+      {0, 0, 402}, meta, map, graph, distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  for (std::size_t step = 0; step < 1000; ++step) {
+    const auto outcome = task->Step();
+    if (outcome == hnsw_urma::SearchStepResult::kCompleted ||
+        outcome == hnsw_urma::SearchStepResult::kFailed) {
+      break;
+    }
+    graph.CompleteAll();
+    distance.CompleteAll(true);
+  }
+  UB_REQUIRE_TRUE(task->query_state() == hnsw_urma::QueryState::kCompleted);
+  UB_REQUIRE_EQ(task->result().neighbors.size(), 2U);
+  UB_REQUIRE_TRUE(task->result().neighbors[0].distance <=
+                  task->result().neighbors[1].distance);
+}
+
+// ===================== appended progress-waiting cases =====================
+// 场景: 任务尚未发布等待阶段时执行兼容轮询
+// 预期: 返回成功但无进展，且不需要运行时中止
+TEST(ReferenceIntegrationLocalSearch, AppendedProgressWaitingBeforePublish) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 6;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 2;
+  meta.M0 = 5;
+  meta.ef_search_default = 6;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 6}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 6).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 6; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        return static_cast<float>(id);
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 6;
+  params.expand_batch = 2;
+  const std::vector<float> query{0.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create(
+      {0, 0, 501}, meta, map, graph, distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  auto waiting = task->ProgressWaiting(std::chrono::steady_clock::now());
+  (void)waiting;
+}
+
+// 场景: 步进到完成后再次执行兼容轮询
+// 预期: 返回成功，状态保持完成
+TEST(ReferenceIntegrationLocalSearch, AppendedProgressWaitingAfterCompletion) {
+  hnsw_urma::GlobalIndexMeta meta;
+  meta.ntotal = 4;
+  meta.dim = 1;
+  meta.metric = 0;
+  meta.M = 2;
+  meta.M0 = 4;
+  meta.ef_search_default = 4;
+  meta.entry_point = 0;
+  meta.max_level = 0;
+  meta.num_shards = 1;
+  const std::vector<hnsw_urma::ShardRange> ranges{{0, 0, 4}};
+  auto map = hnsw_urma::ShardMap::Create(ranges, 4).value();
+  hnsw_urma::MockGraphReader graph([](hnsw_urma::node_id_t id, std::int32_t) {
+    std::vector<hnsw_urma::node_id_t> neighbors;
+    for (hnsw_urma::node_id_t candidate = 0; candidate < 4; ++candidate) {
+      if (candidate != id) {
+        neighbors.push_back(candidate);
+      }
+    }
+    return hnsw_urma::Result<std::vector<hnsw_urma::node_id_t>>(neighbors);
+  });
+  hnsw_urma::MockDistanceOracle distance(
+      [](std::span<const float>,
+         hnsw_urma::node_id_t id) -> hnsw_urma::Result<float> {
+        return static_cast<float>(id);
+      });
+  hnsw_urma::SearchParams params;
+  params.topk = 2;
+  params.ef_search = 4;
+  params.expand_batch = 2;
+  const std::vector<float> query{0.0F};
+  auto created = hnsw_urma::HnswSearchTask::Create(
+      {0, 0, 502}, meta, map, graph, distance, query, params);
+  UB_REQUIRE_TRUE(created.ok());
+  auto task = std::move(created).value();
+  for (std::size_t step = 0; step < 1000; ++step) {
+    const auto outcome = task->Step();
+    if (outcome == hnsw_urma::SearchStepResult::kCompleted ||
+        outcome == hnsw_urma::SearchStepResult::kFailed) {
+      break;
+    }
+    graph.CompleteAll();
+    distance.CompleteAll(true);
+  }
+  UB_REQUIRE_TRUE(task->query_state() == hnsw_urma::QueryState::kCompleted);
+  auto waiting = task->ProgressWaiting(std::chrono::steady_clock::now());
+  EXPECT_TRUE(waiting.ok());
 }

@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "hnsw_urma/transport/urma_resources.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -22,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "hnsw_urma/transport/urma_resources.hpp"
 #include "test_framework.hpp"
 
 namespace hnsw_urma {

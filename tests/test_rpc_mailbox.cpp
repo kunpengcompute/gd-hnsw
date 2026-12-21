@@ -12,12 +12,11 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <cstddef>
 #include <cstdint>
 
 #include "hnsw_urma/runtime/rpc/mailbox.hpp"
+#include "test_framework.hpp"
 
 namespace hnsw_urma {
 

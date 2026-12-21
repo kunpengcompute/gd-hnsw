@@ -12,14 +12,13 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <thread>
 
 #include "hnsw_urma/runtime/drain.hpp"
+#include "test_framework.hpp"
 
 TEST(ReferenceRuntimeDrain,
      DataPlaneDrainRequiresTwoConsensusPhasesAndZeroOwnership) {

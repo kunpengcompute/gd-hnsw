@@ -10,14 +10,15 @@
  * Mulan PSL v2 for more details.
  */
 
+#include <array>
+#include <limits>
+#include <thread>
+
 #include "fixture.hpp"
 #include "hnsw_urma/milvus_query_executor.hpp"
 #include "hnsw_urma/milvus_ub_runtime.hpp"
 #include "hnsw_urma/search/mock_io.hpp"
 #include "hnsw_urma/ub_c_api.h"
-#include <array>
-#include <limits>
-#include <thread>
 using namespace hnsw_urma;
 namespace {
 class CApi : public ub_complete::IndexFixture {
@@ -366,4 +367,14 @@ TEST_F(CApi, QueryExecutorValidatesAdmissionBeforePublishingTasks) {
   std::stop_source stopped;
   stopped.request_stop();
   EXPECT_TRUE(executor->Search(stopped.get_token(), 0).ok());
+}
+TEST_F(CApi, NullConfigRejected) { EXPECT_NE(UbConfigure(nullptr), 0); }
+TEST_F(CApi, NullCpus) {
+  UbConfig c{};
+  c.allowed_cpu_count = 2;
+  EXPECT_NE(UbConfigure(&c), 0);
+}
+TEST_F(CApi, NullEst) {
+  std::uint64_t b = 0;
+  EXPECT_NE(UbEstimateRuntimeMemory(nullptr, 0, &b), 0);
 }

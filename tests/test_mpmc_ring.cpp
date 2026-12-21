@@ -12,14 +12,13 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <atomic>
 #include <cstdint>
 #include <optional>
 #include <thread>
 
 #include "hnsw_urma/core/mpmc_ring.hpp"
+#include "test_framework.hpp"
 
 namespace hnsw_urma {
 namespace {

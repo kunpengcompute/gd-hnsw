@@ -12,12 +12,11 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <cstdint>
 #include <vector>
 
 #include "hnsw_urma/core/visited_table.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::StatusCode;
 using hnsw_urma::VisitedLayout;

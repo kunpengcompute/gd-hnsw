@@ -12,12 +12,11 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <cstdint>
 #include <limits>
 
 #include "hnsw_urma/core/checked_math.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::CheckedAdd;
 using hnsw_urma::CheckedAlignUp;

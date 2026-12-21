@@ -12,9 +12,8 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include "hnsw_urma/core/minimax_heap.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::HeapEntry;
 using hnsw_urma::MinimaxHeap;

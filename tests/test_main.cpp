@@ -10,9 +10,10 @@
  * Mulan PSL v2 for more details.
  */
 
+#include <gtest/gtest.h>
+
 #include <cstdlib>
 #include <filesystem>
-#include <gtest/gtest.h>
 #include <iostream>
 #include <string>
 #include <vector>

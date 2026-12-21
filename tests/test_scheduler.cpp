@@ -12,9 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "scheduler_test_support.hpp"
-#include "test_framework.hpp"
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -22,6 +19,8 @@
 
 #include "hnsw_urma/runtime/scheduler.hpp"
 #include "hnsw_urma/search/query_context.hpp"
+#include "scheduler_test_support.hpp"
+#include "test_framework.hpp"
 
 TEST(ReferenceRuntimeScheduler, SchedulerOwnerIsFixedAcrossWaitAndRetry) {
   auto queues = hnsw_urma::SchedulerQueues::Create(2, 1, 2, 1).value();

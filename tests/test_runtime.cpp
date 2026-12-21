@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +24,7 @@
 #include "hnsw_urma/runtime/config.hpp"
 #include "hnsw_urma/runtime/scheduler.hpp"
 #include "hnsw_urma/runtime/topology.hpp"
+#include "test_framework.hpp"
 
 namespace {
 

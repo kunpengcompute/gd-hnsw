@@ -10,13 +10,14 @@
  * Mulan PSL v2 for more details.
  */
 
-#include "fixture.hpp"
-#include "hnsw_urma/search/local_io.hpp"
-#include "hnsw_urma/search/search.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
+
+#include "fixture.hpp"
+#include "hnsw_urma/search/local_io.hpp"
+#include "hnsw_urma/search/search.hpp"
 using namespace hnsw_urma;
 namespace {
 class EndToEnd : public ub_complete::IndexFixture {

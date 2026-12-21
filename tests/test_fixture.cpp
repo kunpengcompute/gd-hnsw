@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <filesystem>
 #include <vector>
 
@@ -21,6 +19,7 @@
 #include "hnsw_urma/index/format.hpp"
 #include "hnsw_urma/search/local_io.hpp"
 #include "hnsw_urma/search/search.hpp"
+#include "test_framework.hpp"
 
 TEST(ReferenceIntegrationFixture,
      CommittedFixtureLoadsAndMatchesGoldenNeighbors) {

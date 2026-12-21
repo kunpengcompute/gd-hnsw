@@ -12,11 +12,10 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <string>
 
 #include "hnsw_urma/core/status.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::Status;
 using hnsw_urma::StatusCode;

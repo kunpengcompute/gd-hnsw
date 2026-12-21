@@ -12,14 +12,14 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "scheduler_test_support.hpp"
-#include "test_framework.hpp"
-
-#include "hnsw_urma/runtime/rpc/distance_oracle.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <thread>
+
+#include "hnsw_urma/runtime/rpc/distance_oracle.hpp"
+#include "scheduler_test_support.hpp"
+#include "test_framework.hpp"
 
 namespace hnsw_urma {
 namespace {
@@ -670,3 +670,42 @@ TEST(ReferenceRuntimeRpcDistance,
   UB_REQUIRE_TRUE(drain->TryMarkDrained().ok());
 }
 } // namespace hnsw_urma
+  //
+// ===================== appended oracle metric cases =====================
+using namespace hnsw_urma;
+
+// 场景: 刚创建、无在途请求时重置性能计数
+// 预期: 成功
+TEST(ReferenceRuntimeRpcDistance, AppendedResetProfileOnFreshOracle) {
+  Fixture fixture;
+  UB_REQUIRE_TRUE(fixture.oracle->ResetProfile().ok());
+  UB_REQUIRE_TRUE(fixture.oracle->drained());
+}
+
+// 场景: 刚创建时读取性能快照
+// 预期: 每个 search worker 都有计数槽且初值为 0
+TEST(ReferenceRuntimeRpcDistance, AppendedProfileSnapshotOnFreshOracle) {
+  Fixture fixture;
+  const auto profile = fixture.oracle->profile();
+  UB_REQUIRE_EQ(profile.slots_in_use_per_search.size(), 4U);
+  for (const auto slots : profile.slots_in_use_per_search) {
+    UB_REQUIRE_EQ(slots, 0U);
+  }
+}
+
+// 场景: 空池的 wire 静默判定
+// 预期: 已创建但未使用的查询键均视为已静默
+TEST(ReferenceRuntimeRpcDistance, AppendedQueryWireQuiescedOnFreshOracle) {
+  Fixture fixture;
+  UB_REQUIRE_TRUE(fixture.oracle->QueryWireQuiesced({0, 0, 1}));
+  UB_REQUIRE_TRUE(fixture.oracle->QueryWireQuiesced({0, 0, 7}));
+}
+
+// 场景: 重复重置性能计数
+// 预期: 幂等且始终成功
+TEST(ReferenceRuntimeRpcDistance, AppendedResetProfileIsIdempotent) {
+  Fixture fixture;
+  UB_REQUIRE_TRUE(fixture.oracle->ResetProfile().ok());
+  UB_REQUIRE_TRUE(fixture.oracle->ResetProfile().ok());
+  UB_REQUIRE_TRUE(fixture.oracle->drained());
+}

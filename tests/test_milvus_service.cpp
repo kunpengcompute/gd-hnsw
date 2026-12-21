@@ -12,17 +12,18 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
+#include <array>
+#include <atomic>
+#include <future>
+#include <numeric>
+#include <thread>
+
 #include "hnsw_urma/index/builder.hpp"
 #include "hnsw_urma/milvus_query_executor.hpp"
 #include "hnsw_urma/runtime/rpc/transport.hpp"
 #include "hnsw_urma/search/remote_io.hpp"
 #include "hnsw_urma/transport/mock_lane_post_engine.hpp"
 #include "test_framework.hpp"
-#include <array>
-#include <atomic>
-#include <future>
-#include <numeric>
-#include <thread>
 
 using namespace hnsw_urma;
 namespace {

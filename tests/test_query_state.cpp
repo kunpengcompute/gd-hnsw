@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -23,6 +21,7 @@
 
 #include "hnsw_urma/search/query_context.hpp"
 #include "hnsw_urma/search/query_slot_pool.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::QueryRunController;
 using hnsw_urma::RunState;

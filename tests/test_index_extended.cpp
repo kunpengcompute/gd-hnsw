@@ -10,14 +10,15 @@
  * Mulan PSL v2 for more details.
  */
 
-#include "fixture.hpp"
-#include "hnsw_urma/compute/dataset.hpp"
-#include "hnsw_urma/protocol/distance_batch_wire.hpp"
 #include <array>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
+
+#include "fixture.hpp"
+#include "hnsw_urma/compute/dataset.hpp"
+#include "hnsw_urma/protocol/distance_batch_wire.hpp"
 using namespace hnsw_urma;
 namespace {
 class IndexExtended : public ub_complete::IndexFixture {};

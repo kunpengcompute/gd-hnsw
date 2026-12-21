@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +20,7 @@
 #include <vector>
 
 #include "hnsw_urma/compute/distance.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::ComputeDistance;
 using hnsw_urma::ComputeDistanceBatch;

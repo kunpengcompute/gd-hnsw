@@ -12,12 +12,11 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <filesystem>
 #include <fstream>
 
 #include "hnsw_urma/compute/dataset.hpp"
+#include "test_framework.hpp"
 
 TEST(ReferenceUnitDataset, FloatDatasetRoundTripsAndRejectsTruncation) {
   const auto directory =

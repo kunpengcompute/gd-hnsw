@@ -10,13 +10,15 @@
  * Mulan PSL v2 for more details.
  */
 
-#include "hnsw_urma/runtime/config.hpp"
-#include "hnsw_urma/runtime/topology.hpp"
-#include <array>
 #include <gtest/gtest.h>
+
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "hnsw_urma/runtime/config.hpp"
+#include "hnsw_urma/runtime/topology.hpp"
 using namespace hnsw_urma;
 namespace {
 Result<BenchmarkCommand> Parse(std::initializer_list<std::string_view> more) {

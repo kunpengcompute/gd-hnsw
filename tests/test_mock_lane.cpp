@@ -12,9 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "scheduler_test_support.hpp"
-#include "test_framework.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +20,8 @@
 
 #include "hnsw_urma/transport/mock_lane_post_engine.hpp"
 #include "hnsw_urma/transport/read_batch_lane.hpp"
+#include "scheduler_test_support.hpp"
+#include "test_framework.hpp"
 
 namespace {
 
@@ -393,8 +392,9 @@ TEST(ReferenceMockMockLane, TerminalCallbackMayDestroyBatchImmediately) {
   UB_REQUIRE_TRUE(pool.pool->drained());
 }
 
-#include "hnsw_urma/runtime/scheduler.hpp"
 #include <thread>
+
+#include "hnsw_urma/runtime/scheduler.hpp"
 
 TEST(ReferenceMockMockLane,
      ConcurrentSearchAndProgressReuseResultsAfterFinalReadyPublication) {

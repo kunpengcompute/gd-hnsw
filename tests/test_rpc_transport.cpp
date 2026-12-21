@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -26,6 +24,7 @@
 #include "hnsw_urma/index/format.hpp"
 #include "hnsw_urma/runtime/rpc/transport.hpp"
 #include "hnsw_urma/transport/mock_lane_post_engine.hpp"
+#include "test_framework.hpp"
 
 namespace hnsw_urma {
 namespace {

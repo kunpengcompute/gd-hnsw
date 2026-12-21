@@ -12,8 +12,6 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -21,6 +19,7 @@
 #include <vector>
 
 #include "hnsw_urma/core/page_aligned_buffer.hpp"
+#include "test_framework.hpp"
 
 using hnsw_urma::PageAlignedBuffer;
 using hnsw_urma::StatusCode;

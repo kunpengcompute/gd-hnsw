@@ -12,14 +12,13 @@
 
 // Migrated from Milvus ub_alignment; source identity in
 // manifests/reference-tests.json.
-#include "test_framework.hpp"
-
 #include <array>
 #include <atomic>
 #include <thread>
 #include <vector>
 
 #include "hnsw_urma/runtime/load_balancing.hpp"
+#include "test_framework.hpp"
 
 namespace {
 
