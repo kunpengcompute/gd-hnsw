@@ -11,7 +11,7 @@
 | 项目 | 要求 |
 | --- | --- |
 | 处理器 | 鲲鹏950处理器（AArch64） |
-| 通信设备 | 支持URMA的UB设备，设备与链路已完成配置；检查步骤见《[快速入门](./quick_start.md#检查urma设备和链路)》 |
+| 通信设备 | 支持URMA的UB设备，设备与链路已完成配置；检查步骤见《[用户指南](./user_guide.md#检查urma设备和链路)》 |
 
 **表 2** 操作系统和软件要求
 
@@ -37,7 +37,7 @@ gd_hnsw算法库的编译依赖组件如下，编译器与构建工具版本要�
 | fmt | 日志后端（`core/log.hpp`），必需 | 系统包管理器（如fmt-devel）或conan |
 | UMDK/URMA及UB（Unified Bus，统一总线）相关组件 | 跨节点数据面（READ/WRITE_NOTIFY），`ENABLE_URMA=ON`时必需 | 请参见下文"[安装UB相关组件与驱动](./installation_guide.md#安装ub相关组件与驱动)" |
 
-索引构建依赖（Faiss/OpenBLAS（Open Basic Linear Algebra Subprograms，开放基础线性代数子程序库）等）由宿主侧构建组件承担，不属于本库构建范围。
+索引构建依赖Faiss/OpenBLAS（Open Basic Linear Algebra Subprograms，开放基础线性代数子程序库）等由宿主侧构建组件承担，不属于本库构建范围。
 
 ## 编译安装
 
@@ -72,6 +72,7 @@ gd_hnsw算法库的编译依赖组件如下，编译器与构建工具版本要�
 
    >![表示说明的图片](./public_sys-resources/icon-note.gif) **说明：**
    >UB相关组件的具体配套版本以发布版本的版本配套表为准。
+   >如果没有[安装UB使能驱动](https://support.huawei.com/enterprise/zh/doc/EDOC1100621906/5e967bc6?idPath=23710424%7C251364417%7C251364851%7C254884027%7C269670789)的权限，请提[ISSUE](https://gitcode.com/boostkit/gd-hnsw/issues)获取访问权限。
 
 ### 获取源码
 
@@ -125,7 +126,7 @@ gd_hnsw算法库的编译依赖组件如下，编译器与构建工具版本要�
    > - 若使用`lib64`，须同步调整`CMAKE_INSTALL_LIBDIR`与`CMAKE_INSTALL_FULL_LIBDIR`；安装前缀应使用绝对路径。
    > - 安装后检查`lib/pkgconfig/ub_hnsw.pc`中的`libdir`、`includedir`及`lib/cmake/ub_hnsw/ub_hnsw-config.cmake`中的头文件路径，确认其与实际安装位置一致；使用`lib64`时相应替换目录名。宿主接入前仍需在目标Linux/URMA环境完成构建与链接验证。
 
-   Milvus侧经`find_package(ub_hnsw)`引用本库（导入目标`ub_hnsw::ub_hnsw`），接入细节请参见[Milvus侧资料](https://gitcode.com/boostkit/milvus/blob/master/docs/zh/milvus_3.0.0_urma_feature_guide.md#milvus-300%E9%B2%B2%E9%B9%8Furma%E8%B6%85%E8%8A%82%E7%82%B9%E5%85%A8%E5%B1%80%E5%88%86%E5%B8%83%E5%BC%8F%E5%9B%BE%E6%A3%80%E7%B4%A2-%E7%89%B9%E6%80%A7%E6%8C%87%E5%8D%97)。
+   Milvus侧经`find_package(ub_hnsw)`引用本库（导入目标`ub_hnsw::ub_hnsw`），接入细节请参见《URMA全局分布式图检索》中的[配置说明](https://hikunpeng.com/document/detail/zh/SuperPoD/database/URMASuperPoDGlobalDistributedGraphSearch/docs/zh/milvus_3.0.0_urma_feature_guide.md#配置说明)章节。
 
 ### 编译产物
 
