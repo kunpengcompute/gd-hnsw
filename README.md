@@ -82,7 +82,7 @@ gd-hnsw/
 │     │  ├─ icon-notice.gif
 │     │  ├─ icon-tip.gif
 │     │  └─ icon-warning.gif
-│     ├─ quick_start.md                                  // 快速入门
+│     ├─ user_guide.md                                   // 用户指南
 │     └─ release_notes.md                                // 版本说明书
 ├─ include/                                              // 公共头文件
 │  ├─ ann_dataset.h
@@ -276,7 +276,7 @@ gd_hnsw_urma/
 | --- | --- |
 | 《[特性介绍](./docs/zh/feature_introduction.md)》 | 提供gd_hnsw架构介绍、核心算法原理及特性说明。 |
 | 《[版本说明书](./docs/zh/release_notes.md)》 | 提供gd_hnsw每个发布版本的基础信息、配套环境与特性更新信息。 |
-| 《[用户指南](./docs/zh/user_guide.md)》 | 提供gd_hnsw快速入门指导，含环境准备、索引构建与Milvus接入示例。 |
+| 《[用户指南](./docs/zh/user_guide.md)》 | 提供gd_hnsw使用指导，含环境准备、索引构建与Milvus接入示例。 |
 | 《[安装指南](./docs/zh/installation_guide.md)》 | 提供gd_hnsw依赖安装与编译方法指导。 |
 | 《[API参考](./docs/zh/api_reference.md)》 | 提供gd_hnsw对外C ABI接口定义、参数说明与返回值。 |
 | 《[最佳实践](./docs/zh/best_practices.md)》 | 提供使用gd_hnsw的部署Checklist与调优建议。 |

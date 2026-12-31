@@ -4,9 +4,9 @@
 
 ## 约束与限制
 
-- 本例沿用快速入门的GIST数据、8个工作QueryNode和8个全局图分片。
+- 本例沿用《用户指南》的GIST数据、8个工作QueryNode和8个全局图分片。
 - 数据库编译、中间件部署和完整配置请参见《URMA全局分布式图检索》中的[配置说明](https://hikunpeng.com/document/detail/zh/SuperPoD/database/URMASuperPoDGlobalDistributedGraphSearch/docs/zh/milvus_3.0.0_urma_feature_guide.md#配置说明)章节。路径、地址和CPU分配填写自己环境中的实际值。
-- 先用快速入门的参数跑通，再一次修改一个参数，方便看出是哪项修改影响了结果。
+- 先用《用户指南》的参数跑通，再一次修改一个参数，方便看出是哪项修改影响了结果。
 
 ## 集成Milvus
 
@@ -14,13 +14,13 @@
 
 使用《用户指南》中的“[环境部署](./user_guide.md#环境部署)”。中间件由Docker Compose运行，Milvus各组件直接以进程方式启动。
 
-在同一个Bash终端中操作，保持快速入门使用的Python虚拟环境和环境变量。更换终端时，先恢复原来的目录、服务地址、数据路径和集合名。`MILVUS_COLLECTION`填写已经创建的集合名；复用原索引时，不要重新生成集合名。
+在同一个Bash终端中操作，保持《用户指南》使用的Python虚拟环境和环境变量。更换终端时，先恢复原来的目录、服务地址、数据路径和集合名。`MILVUS_COLLECTION`填写已经创建的集合名；复用原索引时，不要重新生成集合名。
 
 ### 前提条件
 
 开始调整参数前，先确认以下内容。
 
-- 快速入门的导入、构建索引、加载和检索四个模块已经完成，集合中有100万条GIST数据。
+- 《用户指南》的导入、构建索引、加载和检索四个模块已经完成，集合中有100万条GIST数据。
 - 8个工作QueryNode运行正常，URMA设备和链路可用。
 - 按《用户指南》中“[检查算法实际生效](./user_guide.md#检查算法实际生效)”章节核对日志，确认本次查询确实使用gd_hnsw。
 - 记下当前的集合名和参数，后面用相同数据比较修改前后的结果。
@@ -37,7 +37,7 @@
 
 #### 设置构图参数
 
-构图参数决定索引怎样建立，只有创建索引时才会使用。先沿用快速入门的设置。
+构图参数决定索引怎样建立，只有创建索引时才会使用。先沿用《用户指南》的设置。
 
 | 参数 | 起始值 | 说明 |
 | ---- | ------ | ---- |
@@ -45,7 +45,7 @@
 | `efConstruction` | 40 | 控制构图时的候选搜索范围 |
 | `global_index_shard_count` | 8 | 将全局图分成8个分片，与本例参与检索的8个工作QueryNode对应 |
 
-快速入门通过下面的环境变量将参数传给`create_index`。
+《用户指南》通过下面的环境变量将参数传给`create_index`。
 
 ```bash
 export MILVUS_M=64
@@ -71,7 +71,7 @@ export MILVUS_GLOBAL_SHARDS=8
 | Distance线程 | 14 | 处理距离计算任务 |
 | READ Progress线程 | 2 | 推进远端读取 |
 | RPC Progress线程 | 5 | 推进请求和响应收发 |
-| CPU/NUMA分配 | 沿用快速入门中的分配方式 | 按本机可用CPU和NUMA节点填写 |
+| CPU/NUMA分配 | 沿用《用户指南》中的分配方式 | 按本机可用CPU和NUMA节点填写 |
 
 《用户指南》中，这些值由“[启动8个工作QueryNode](./user_guide.md#按顺序启动集群)”的命令设置。例如，调整Distance线程数时，修改启动命令中的`MILVUS_CONF_querynodeUbThreadsDistance=14`。
 
